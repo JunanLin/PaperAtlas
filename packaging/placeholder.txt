@@ -1,0 +1,1 @@
+Keep this directory in frozen bundles. python-pptx resolves oxml/../templates for speaker notes.

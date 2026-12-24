@@ -1,0 +1,7 @@
+feedparser==6.0.14
+pypdfium2==5.15.2
+PySide6_Essentials==6.8.3
+python-pptx==1.0.2
+requests==2.34.2
+pdfplumber==0.11.11
+uv==0.9.18

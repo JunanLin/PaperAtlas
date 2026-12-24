@@ -1,0 +1,1030 @@
+"""Native desktop shell. Disk operations run on one worker at a time."""
+
+import datetime as dt
+import sys
+import traceback
+from html import escape as esc
+from pathlib import Path
+
+from PySide6.QtCore import QLockFile, QStandardPaths, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QPalette
+from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QFileDialog,
+    QHBoxLayout,
+    QInputDialog,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMainWindow,
+    QMenu,
+    QMessageBox,
+    QProgressDialog,
+    QSpinBox,
+    QSplitter,
+    QStackedWidget,
+    QTextBrowser,
+    QWidget,
+)
+
+from .batch import plan, previous, run_batch
+from .connect import configure as setup_strata
+from .decks import short, write_deck
+from .discovery import bio_url, digest, resolve
+from .extract import reviewed
+from .index import load, scan
+from .installer import VERSION, install, managed
+from .library import read, store
+from .map import Timeline
+from .preview import PaperView, Preview, edit_prompt
+from .source import source_file
+from .transport import tunnel
+from .widgets import CSS, button, label, open_file, panel, row, settings
+
+DEFAULTS = dict(
+    root=str(Path.home() / "Zotero"),
+    style="Atlantic",
+    master="",
+    endpoint="http://127.0.0.1:11434/v1",
+    model="",
+    auto=False,
+    daily=False,
+    lookup=False,
+    Core="quantum chemistry, electronic structure, protein model, protein language, protein structure, quantum simulation, variational quantum",
+    Adjacent="transformer, diffusion model, geometric learning, molecular dynamics, representation learning, quantum algorithm",
+    Explore="optimization, generalization, reasoning, sampling, attention, scientific computing",
+)
+
+
+class Task(QThread):
+    status = Signal(str)
+
+    def __init__(self, fn):
+        super().__init__()
+        self.fn = fn
+        self.error = ""
+
+    def run(self):
+        try:
+            self.result = self.fn(self.status.emit)
+        except Exception as e:
+            self.error = str(e) or type(e).__name__
+            traceback.print_exc()
+
+
+class Window(QMainWindow):
+    def __init__(self, home):
+        super().__init__()
+        self.home = home
+        self.cfg = DEFAULTS | read(home / "settings.json", {})
+        self.cfg["extractor"] = "MinerU"
+        self.cfg.pop("Marker", None)
+        if not Path(self.cfg.get("MinerU", "")).is_file():
+            for base in (
+                managed().parent.parent,
+                Path.home() / ".local/share/paperatlas/mineru",
+                home / "extractors/MinerU",
+                Path.home() / "MinerU",
+            ):
+                exe = base / "bin/mineru-kit"
+                if exe.is_file():
+                    self.cfg["MinerU"] = str(exe)
+                    break
+        self.token = ""
+        # Unattended transfers require session-level opt-in.
+        self.cfg["auto"] = False
+        self.db = {}
+        self.checked = set()
+        self.job = None
+        self.active = read(home / "selection.json", "")
+        self.last_attempt = ""
+        self.setWindowTitle(QApplication.applicationName())
+        self.resize(1330, 850)
+        self.setMinimumSize(1080, 675)
+        base = QWidget()
+        self.setCentralWidget(base)
+        layout = QHBoxLayout(base)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        rail, left = panel(layout, 16)
+        rail.setFixedWidth(180)
+        rail.setObjectName("rail")
+        left.addSpacing(10)
+        left.addWidget(label("PaperAtlas", "brand"))
+        left.addSpacing(18)
+        left.addWidget(label("WORKSPACE", "muted"))
+        self.nav = []
+        for i, s in enumerate(["Library", "Citation map", "Daily digest"]):
+            b = button(s, lambda i=i: self.navigate(i), "nav")
+            b.setCheckable(True)
+            left.addWidget(b)
+            self.nav.append(b)
+        left.addStretch()
+        self.connection = label("", "muted")
+        left.addWidget(self.connection)
+        self.dialog_open = False
+        self.monitor = QTimer(self)
+        self.monitor.timeout.connect(self.check_tunnel)
+        self.monitor.start(4000)
+        self.count = label("", "muted")
+        left.addWidget(self.count)
+        for name, cb in [
+            ("Preferences", self.configure),
+        ]:
+            left.addWidget(button(name, cb, "nav"))
+        _, right = panel(layout, 20)
+        self.title = label("Library", "title")
+        self.title.setMinimumWidth(225)
+        self.export = button("Export PowerPoint", self.combine, "primary")
+        self.clear = button("Clear selection", self.uncheck)
+        self.review_action = button("Review selected", self.batch, "primary")
+        self.cancel_batch = button("Stop after this paper", self.stop_batch)
+        self.cancel_batch.hide()
+        self.export.setObjectName("")
+        right.addLayout(
+            row(
+                self.title,
+                None,
+                self.cancel_batch,
+                self.clear,
+                self.review_action,
+                self.export,
+            )
+        )
+        self.main = QStackedWidget()
+        right.addWidget(self.main, 1)
+        self.status = label("Starting…")
+        right.addWidget(self.status)
+        browser, col = panel()
+        self.main.addWidget(browser)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Search titles, authors, methods, years…")
+        self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(self.filter)
+        self.topic = QComboBox()
+        self.collection = QComboBox()
+        self.sort = QComboBox()
+        self.sort.addItems(["Newest first", "Oldest first", "Author"])
+        for c in [self.topic, self.collection, self.sort]:
+            c.currentIndexChanged.connect(self.filter)
+        self.topic.setMaximumWidth(285)
+        self.collection.setMaximumWidth(180)
+        self.select_all = button("Select all", self.toggle_visible)
+        self.select_all.setToolTip(
+            "Toggle all papers in the current filter. Hidden selections are preserved."
+        )
+        col.addLayout(
+            row(self.select_all, self.search, self.topic, self.collection, self.sort)
+        )
+        splitter = QSplitter()
+        col.addWidget(splitter, 1)
+        self.list = QListWidget()
+        self.list.setWordWrap(True)
+        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.list.currentItemChanged.connect(self.select)
+        self.list.itemChanged.connect(self.check)
+        splitter.addWidget(self.list)
+        self.view = QStackedWidget()
+        splitter.addWidget(self.view)
+        splitter.setSizes([360, 666])
+        detail, stack = panel()
+        self.detail = detail
+        self.splitter = splitter
+        self.view.addWidget(detail)
+        self.close_panel = button("Close paper   ×", lambda: self.pick_map(None))
+        stack.addWidget(self.close_panel)
+        self.map_selection = False
+        self.doc = PaperView(self.jump)
+        stack.addWidget(self.doc)
+        more = button("More", lambda: None)
+        menu = QMenu(more)
+        for name, func in [
+            ("Review Markdown", lambda: self.file("review.md")),
+            ("Edit source Markdown", self.source_options),
+            ("Export original pages", self.layout_packet),
+            ("Review prompt", self.inspect_prompt),
+            ("Timeline date", self.dates),
+            (
+                "Open review folder",
+                lambda: open_file(self.home / "papers" / self.active),
+            ),
+        ]:
+            action = menu.addAction(name, func)
+            if name == "Review Markdown":
+                self.summary_action = action
+        more.setMenu(menu)
+        self.actions = [
+            button("PDF", lambda: open_file(self.paper()["path"])),
+            button("Slides", lambda: self.file("slides.pptx")),
+            button("Review", lambda: self.batch(True), "primary"),
+            more,
+        ]
+        stack.addLayout(row(*self.actions))
+        map_page, ml = panel()
+        self.view.addWidget(map_page)
+        self.map = Timeline(self.pick_map)
+        self.preview_button = button("Preview", self.preview_slides, "primary")
+        ml.addLayout(
+            row(
+                button("Papers", lambda: self.list.setHidden(not self.list.isHidden())),
+                self.preview_button,
+                button("OpenAlex counts", self.counts),
+                None,
+                button("−", lambda: self.map.zoom(0.7)),
+                button("+", lambda: self.map.zoom(1.45)),
+                button("Fit", self.map.fit),
+            )
+        )
+        self.map.external = read(self.home / "counts.json", {})
+        self.map.preview = self.preview_slides
+        self.map_hint = label("")
+        ml.addWidget(self.map_hint)
+        self.map_stack = QStackedWidget()
+        self.map_stack.addWidget(self.map)
+        self.preview = Preview(self.render)
+        self.map_stack.addWidget(self.preview)
+        ml.addWidget(self.map_stack)
+        daily, dl = panel()
+        self.main.addWidget(daily)
+        dl.addLayout(
+            row(
+                label("Public feeds ranked locally against your keywords."),
+                None,
+                button("Fetch new papers", self.fetch, "primary"),
+            )
+        )
+        controls = []
+        for name, n in zip(["Maximum", "Core", "Adjacent", "Explore"], [12, 6, 4, 2]):
+            spin = QSpinBox()
+            spin.setRange(0, 100)
+            spin.setValue(self.cfg.get("cap" + name, n))
+            spin.valueChanged.connect(
+                lambda v, key="cap" + name: self.set_limit(key, v)
+            )
+            controls.extend([label(name), spin])
+        dl.addLayout(row(*controls, button("Edit interests", self.configure)))
+        self.feed = QTextBrowser()
+        self.feed.document().setDocumentMargin(20)
+        self.feed.setOpenLinks(False)
+        self.expanded = set()
+        self.feed.anchorClicked.connect(self.feed_link)
+        dl.addWidget(self.feed)
+        self.navigate(0)
+        self.refresh()
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.sync)
+        self.timer.start(60000)
+        QTimer.singleShot(250, self.sync)
+
+    def layout_packet(self):
+        from .visuals import packet
+
+        p = self.paper()
+        folder = self.home / "layout" / p["fingerprint"]
+        self.run(
+            lambda progress: packet(p, folder, progress), lambda: open_file(folder)
+        )
+
+    def counts(self):
+        from .discovery import citation_counts
+
+        if (
+            QMessageBox.question(
+                self,
+                "OpenAlex",
+                "Send filtered DOIs to OpenAlex? Unmatched dots retain local counts. Hover for sources.",
+            )
+            != QMessageBox.Yes
+        ):
+            return
+        records = [self.db[k] for k in self.visible_ids]
+
+        def task(progress):
+            counts = citation_counts(records, progress)
+            store(
+                self.home / "counts.json", read(self.home / "counts.json", {}) | counts
+            )
+            return (
+                f"OpenAlex counts for {len(counts)} DOIs. Other dots use local matches."
+            )
+
+        def show():
+            self.map.external = read(self.home / "counts.json", {})
+            self.map.update()
+
+        self.run(task, show)
+
+    def set_limit(self, key, value):
+        self.cfg[key] = value
+        store(self.home / "settings.json", self.cfg)
+
+    def pick_map(self, k):
+        if k is None:
+            self.list.setCurrentRow(-1)
+            self.active = ""
+            self.map_selection = False
+            self.render()
+        else:
+            self.map_selection = True
+            self.list.setCurrentRow(self.visible_ids.index(k))
+            self.render()
+
+    def navigate(self, i):
+        if self.view.indexOf(self.detail) < 0:
+            self.view.insertWidget(0, self.detail)
+        self.close_panel.setVisible(i == 1)
+        self.map_selection = False
+        self.on_map = i == 1
+        self.list.setHidden(i == 1)
+        self.select_all.setVisible(i == 0)
+        if i == 1:
+            QTimer.singleShot(30, self.map.fit)
+        for j, b in enumerate(self.nav):
+            b.setChecked(j == i)
+        self.title.setText(self.nav[i].text())
+        self.main.setCurrentIndex(int(i == 2))
+        self.view.setCurrentIndex(int(i == 1))
+        if i == 1:
+            self.splitter.addWidget(self.detail)
+            self.detail.hide()
+        elif i == 0:
+            self.detail.show()
+            if not self.active and self.list.count():
+                self.list.setCurrentRow(0)
+        self.export.setVisible(i != 2)
+        self.show_count()
+        self.render()
+
+    def paper(self):
+        return self.db.get(self.active)
+
+    def file(self, s):
+        open_file(self.home / "papers" / self.active / s)
+
+    def strata(self):
+        if self.job:
+            return self.busy()
+        self.dialog_open = True
+        try:
+            updated = setup_strata(self, Task)
+            if updated:
+                self.cfg.update(updated)
+                store(self.home / "settings.json", self.cfg)
+        finally:
+            self.dialog_open = False
+        self.check_tunnel()
+
+    def check_tunnel(self):
+        import time
+
+        if self.dialog_open or self.job:
+            return
+        route = self.cfg.get("route")
+        self.connection.setText(
+            "Tailscale · direct"
+            if route == "tailscale"
+            else "SSH · connected"
+            if tunnel.live()
+            else "SSH · offline"
+            if route == "ssh"
+            else ""
+        )
+        if route == "ssh" and not tunnel.live() and time.monotonic() >= tunnel.retry:
+            self.connection.setText("SSH · connecting")
+
+            def connect(progress):
+                tunnel.start(self.cfg)
+                return (
+                    "SSH connected · use Preferences to enter your session key"
+                    if not self.token
+                    else "SSH connected"
+                )
+
+            self.run(connect, self.tunnel_done)
+
+    def tunnel_done(self):
+        self.connection.setText("SSH · connected")
+
+    def setup_miner(self):
+        from PySide6.QtCore import Qt
+
+        dialog = QProgressDialog("Starting MinerU setup…", None, 0, 0, self)
+        dialog.setWindowTitle("Installing MinerU " + VERSION)
+        dialog.setWindowModality(Qt.ApplicationModal)
+        dialog.setWindowFlag(Qt.WindowCloseButtonHint, False)
+        dialog.setMinimumWidth(470)
+        job = Task(install)
+        self.job = job
+        job.status.connect(dialog.setLabelText)
+        job.finished.connect(dialog.accept)
+        job.start()
+        while job.isRunning():
+            dialog.exec()
+        job.wait()
+        self.job = None
+        dialog.deleteLater()
+        if job.error:
+            QMessageBox.warning(self, "MinerU setup", job.error)
+            return None
+        return job.result
+
+    def require_miner(self):
+        if Path(self.cfg.get("MinerU", "")).is_file():
+            return True
+        ask = QMessageBox(self)
+        ask.setWindowTitle("Set up local PDF extraction")
+        ask.setText(
+            f"Install MinerU {VERSION} and Python 3.12 in a separate environment? Allow several GB including model weights downloaded on first use. You can also choose an existing installation in Preferences."
+        )
+        yes = ask.addButton("Install MinerU", QMessageBox.AcceptRole)
+        ask.addButton(QMessageBox.Cancel)
+        ask.exec()
+        if ask.clickedButton() != yes:
+            return False
+        path = self.setup_miner()
+        if not path:
+            return False
+        self.cfg.update(MinerU=str(path), miner_tier="basic")
+        store(self.home / "settings.json", self.cfg)
+        return True
+
+    def configure(self):
+        if self.job:
+            return self.busy()
+        self.dialog_open = True
+        updated = settings(self)
+        self.dialog_open = False
+        if updated == "advanced":
+            return self.strata()
+        if updated:
+            if not updated.get("route"):
+                tunnel.stop()
+            self.cfg = updated
+            store(self.home / "settings.json", updated)
+            self.sync()
+
+    def busy(self):
+        QMessageBox.information(
+            self, "Working", "Please wait for the current job to finish."
+        )
+
+    def run(self, fn, after=None):
+        if self.job:
+            return self.busy()
+        self.job = Task(fn)
+        self.status.setText("Working…")
+        self.job.status.connect(self.status.setText)
+        self.job.finished.connect(lambda: self.finished(after))
+        self.job.start()
+
+    def finished(self, after):
+        self.cancel_batch.hide()
+        job = self.job
+        self.job = None
+        if job.error:
+            self.status.setText(short(job.error, 115))
+            self.status.setToolTip(job.error)
+            if after == self.tunnel_done:
+                self.connection.setText("SSH · retry pending")
+            elif after != self.after_sync:
+                QMessageBox.warning(self, "Task failed", job.error[:700])
+        else:
+            self.status.setText(short(str(job.result), 110))
+            self.status.setToolTip(str(job.result))
+            if after:
+                after()
+        job.deleteLater()
+
+    def sync(self):
+        if self.job or self.dialog_open:
+            return
+        if not Path(self.cfg["root"]).is_dir():
+            self.status.setText("Choose your Zotero data folder in Preferences.")
+            return
+        self.run(
+            lambda progress: scan(self.home, self.cfg, progress, self.token),
+            self.after_sync,
+        )
+
+    def after_sync(self):
+        if " 0 updated" not in self.status.text() or set(
+            read(self.home / "active.json", [])
+        ) != set(self.db):
+            self.refresh()
+        today = str(dt.date.today())
+        if (
+            self.cfg["daily"]
+            and self.last_attempt != today
+            and read(self.home / "digest.json", {}).get("date") != today
+        ):
+            self.fetch()
+
+    def refresh(self):
+        self.db = {p["id"]: p for p in load(self.home)}
+        self.checked.intersection_update(self.db)
+        for c, field, first in [
+            (self.topic, "topics", "All themes"),
+            (self.collection, "collections", "All collections"),
+        ]:
+            old = c.currentText()
+            c.blockSignals(True)
+            c.clear()
+            c.addItems(
+                [first] + sorted({v for p in self.db.values() for v in p[field]})
+            )
+            c.setCurrentText(old)
+            c.blockSignals(False)
+        self.filter()
+        self.show_digest()
+
+    def filter(self, *args):
+        current = self.active
+        self.list.blockSignals(True)
+        self.list.clear()
+        words = self.search.text().lower().split()
+
+        def visible(p):
+            if (
+                self.topic.currentIndex() > 0
+                and self.topic.currentText() not in p["topics"]
+            ):
+                return False
+            if (
+                self.collection.currentIndex() > 0
+                and self.collection.currentText() not in p["collections"]
+            ):
+                return False
+            s = " ".join(
+                [
+                    p["title"],
+                    p["author"],
+                    p["first"],
+                    p["doi"],
+                    p["abstract"],
+                    str(p["fields"]),
+                ]
+            ).lower()
+            return all(w in s for w in words)
+
+        ordering = "author" if self.sort.currentIndex() == 2 else "first"
+        records = sorted(
+            filter(visible, self.db.values()),
+            key=lambda p: p[ordering],
+            reverse=self.sort.currentIndex() == 0,
+        )
+        self.visible_ids = [p["id"] for p in records]
+        selected = 0
+        for i, p in enumerate(records):
+            item = QListWidgetItem(
+                f"{p['author']}   ·   {p['first'] or 'Undated'}\n{short(p['title'], 85)}"
+            )
+            item.setToolTip(p["title"])
+            item.setData(Qt.UserRole, p["id"])
+            item.setCheckState(Qt.Checked if p["id"] in self.checked else Qt.Unchecked)
+            self.list.addItem(item)
+            if current == p["id"]:
+                selected = i
+        self.list.blockSignals(False)
+        self.list.setCurrentRow(
+            -1 if self.on_map and not self.map_selection else selected
+        )
+        if not records or (self.on_map and not self.map_selection):
+            self.select(None)
+        self.count.setText(f"{len(records)} of {len(self.db)} papers")
+        self.show_count()
+
+    def select(self, item, *args):
+        self.active = item.data(Qt.UserRole) if item else ""
+        if self.on_map:
+            self.map_selection = bool(item)
+        self.render()
+
+    def render(self):
+        p = self.paper()
+        for b in self.actions:
+            b.setEnabled(bool(p))
+        deck = self.deck_path(p)
+        self.actions[1].setEnabled(bool(deck))
+        self.preview_button.setEnabled(bool(deck))
+        self.summary_action.setEnabled(bool(p and reviewed(p)))
+        self.export.setEnabled(bool(self.checked or deck))
+        if self.on_map:
+            if self.map_selection and p:
+                if self.detail.isHidden():
+                    self.detail.show()
+                    self.splitter.setSizes([225, 740, 435])
+            else:
+                self.detail.hide()
+            self.map_stack.setCurrentIndex(0)
+            self.map_hint.setText(
+                (p["first"] or "Undated") + "  ·  " + short(p["title"], 65)
+                if p
+                else "No matching papers"
+            )
+            self.map_hint.setToolTip(
+                "Incomplete dates use the middle of their month or year. Double-click a dot to preview."
+            )
+            self.map.draw(
+                p if self.map_selection else None,
+                {k: self.db[k] for k in self.visible_ids},
+            )
+            if not self.map_selection:
+                self.map_hint.setText(
+                    "Select a paper · click again or click empty space to clear"
+                )
+        if not p:
+            return self.doc.display(
+                "No matching papers. Try changing the filters or choosing a source folder in Preferences."
+            )
+        refs = [k for k in self.db if k in p["links"] or p["id"] in self.db[k]["links"]]
+        h = f"""<span style="color:#ba4908"><b>{esc("  /  ".join(p["topics"]))}</b></span>
+        <h2 style="font-size:22px">{esc(p["title"])}</h2>
+        <p>{esc(p["author"])} · {esc(p["first"])} ({esc(p["date_source"])})<br>
+        {esc(previous(p))} · {len(refs)} citation matches</p>"""
+        h += "<h3>Abstract</h3>" + esc(p["abstract"] or "No abstract available.")
+        self.doc.display(
+            h,
+            deck,
+            [f'<p><a href="{esc(k)}">{esc(self.db[k]["title"])}</a></p>' for k in refs],
+        )
+
+    def deck_path(self, p):
+        if p and reviewed(p):
+            path = self.home / "papers" / p["id"] / "slides.pptx"
+            if path.is_file():
+                return path
+
+    def toggle_visible(self):
+        ids = set(self.visible_ids)
+        if ids <= self.checked:
+            self.checked.difference_update(ids)
+        else:
+            self.checked.update(ids)
+        self.filter()
+
+    def jump(self, k):
+        if k in self.db:
+            self.active = k
+            self.search.clear()
+            self.topic.setCurrentIndex(0)
+            self.collection.setCurrentIndex(0)
+            self.active = k
+            self.filter()
+
+    def check(self, item):
+        k = item.data(Qt.UserRole)
+        if item.checkState() == Qt.Checked:
+            self.checked.add(k)
+        else:
+            self.checked.discard(k)
+        self.show_count()
+
+    def stop_batch(self):
+        self.stop_requested = True
+        self.cancel_batch.setText("Stopping…")
+
+    def batch(self, single=False):
+        if self.job:
+            return self.busy()
+        if not self.require_miner():
+            return
+        if not self.cfg.get("model"):
+            return self.configure()
+        ids = {self.active} if single else set(self.checked)
+        papers = sorted(
+            (self.db[k] for k in ids if k in self.db),
+            key=lambda p: p["title"].casefold(),
+        )
+        if not papers:
+            return
+        self.dialog_open = True
+        try:
+            chosen = plan(self, papers)
+        finally:
+            self.dialog_open = False
+        if not chosen:
+            return
+        self.stop_requested = False
+        self.cancel_batch.setText("Stop after this paper")
+        self.cancel_batch.show()
+
+        def process(progress):
+            report = run_batch(
+                chosen,
+                self.db,
+                self.home,
+                self.cfg,
+                self.token,
+                progress,
+                lambda: self.stop_requested,
+            )
+            failures = [
+                f"{title}: {error}" for title, error in report if error != "Saved"
+            ]
+            return (
+                f"Saved {len(report) - len(failures)} of {len(chosen)} · {len(failures)} failed · {len(chosen) - len(report)} not started"
+                + (" · " + failures[0] if failures else "")
+            )
+
+        self.run(process, self.refresh)
+
+    def show_count(self):
+        ids = set(getattr(self, "visible_ids", []))
+        self.select_all.setEnabled(bool(ids))
+        self.select_all.setText(
+            "Deselect all" if ids and ids <= self.checked else "Select all"
+        )
+        self.export.setEnabled(bool(self.checked or self.deck_path(self.paper())))
+        self.review_action.setVisible(
+            bool(self.checked) and self.main.currentIndex() == 0
+        )
+        self.review_action.setText(f"Review selected ({len(self.checked)})")
+        self.export.setText(
+            f"Export {len(self.checked)} papers"
+            if self.checked
+            else "Export PowerPoint"
+        )
+        self.clear.setVisible(bool(self.checked) and self.main.currentIndex() == 0)
+
+    def uncheck(self):
+        self.checked.clear()
+        self.filter()
+
+    def combine(self):
+        if self.job:
+            return self.busy()
+        chosen = self.checked or {self.active}
+        papers = sorted(
+            (p for k, p in self.db.items() if k in chosen),
+            key=lambda p: p["first"] or "9999",
+        )
+        missing = sum(not reviewed(p) for p in papers)
+        if missing:
+            QMessageBox.information(
+                self,
+                "Reviews needed",
+                f"{missing} selected papers have no review. Review them or deselect them before exporting.",
+            )
+            return
+        if not papers:
+            return
+        dest = QFileDialog.getSaveFileName(
+            self,
+            "Combine in chronological order",
+            "Literature review.pptx",
+            "PowerPoint (*.pptx)",
+        )[0]
+        if dest:
+
+            def export(progress):
+                write_deck(papers, dest, self.cfg["style"], self.cfg["master"])
+                return f"Exported {len(papers)} papers in chronological order."
+
+            self.run(export, lambda: open_file(dest))
+
+    def preview_slides(self):
+        if not self.deck_path(self.paper()) or not self.map_selection:
+            return
+        self.detail.hide()
+        try:
+            self.preview.load(self.home / "papers" / self.active / "slides.pptx")
+            self.map_stack.setCurrentIndex(1)
+        except Exception as e:
+            QMessageBox.warning(self, "Cannot load presentation", str(e))
+
+    def dates(self):
+        if self.job:
+            return self.busy()
+        p = self.paper()
+        choice, ok = QInputDialog.getItem(
+            self,
+            "Timeline date",
+            f"Current date: {p['first'] or 'Unknown'} · {p['date_source']}",
+            [
+                "Enter date manually",
+                "Look up identifiers online",
+                "Remove manual override",
+            ],
+            0,
+            False,
+        )
+        if not ok:
+            return
+        if choice.startswith("Look"):
+            if p.get("manual_date"):
+                QMessageBox.information(
+                    self,
+                    "Manual date",
+                    "Remove the manual override before looking up a date.",
+                )
+                return
+            if not (p["doi"] or p["arxiv"]):
+                QMessageBox.information(
+                    self,
+                    "No identifier",
+                    "No DOI or arXiv ID available. Enter the date manually.",
+                )
+                return
+            return self.change("date")
+        value = ""
+        if choice.startswith("Enter"):
+            value, ok = QInputDialog.getText(
+                self, "Manual date", "YYYY, YYYY-MM or YYYY-MM-DD", text=p["first"]
+            )
+            if not ok:
+                return
+            import re
+
+            from .map import day
+
+            if not re.fullmatch(r"\d{4}(-\d{2}){0,2}", value) or not day(value):
+                QMessageBox.warning(
+                    self, "Invalid date", "Enter a valid calendar date."
+                )
+                return
+        elif not p.get("manual_date"):
+            return
+        self.change("manual", value)
+
+    def source_options(self):
+        if self.job:
+            return self.busy()
+        if not self.require_miner():
+            return
+        p = self.paper()
+        result = []
+
+        def extract(progress):
+            result.append(source_file(p, self.home, self.cfg, progress))
+            return "Save edits in this file. PaperAtlas reads them on the next prompt or review."
+
+        self.run(extract, lambda: open_file(result[0]))
+
+    def inspect_prompt(self):
+        if self.job:
+            return self.busy()
+        if not self.require_miner():
+            return
+        p = self.paper()
+        data = []
+
+        def prepare(progress):
+            data.append(source_file(p, self.home, self.cfg, progress))
+            return "Prompt ready"
+
+        def show():
+            self.dialog_open = True
+            try:
+                guidance = edit_prompt(self, p, data[0])
+                if guidance is not None:
+                    self.cfg["guidance"] = guidance
+                    store(self.home / "settings.json", self.cfg)
+            finally:
+                self.dialog_open = False
+
+        self.run(prepare, show)
+
+    def change(self, kind, manual=""):
+        if self.job:
+            return self.busy()
+        p = self.paper().copy()
+
+        def process(progress):
+            if kind == "manual":
+                if manual:
+                    p.setdefault("prior_date", [p["first"], p["date_source"]])
+                    p.update(manual_date=manual, first=manual, date_source="Manual")
+                else:
+                    p["first"], p["date_source"] = p.pop("prior_date")
+                    p.pop("manual_date")
+            elif kind == "date":
+                p.update(resolve(p))
+            from .discovery import save_date
+
+            save_date(self.home, p)
+            return (
+                "Timeline date · "
+                + (p["first"] or "No match")
+                + " · "
+                + p["date_source"]
+            )
+
+        self.run(process, self.refresh)
+
+    def fetch(self):
+        self.last_attempt = str(dt.date.today())
+
+        def process(progress):
+            data = digest(self.db.values(), self.cfg, progress)
+            store(self.home / "digests" / (data["date"] + ".json"), data)
+            store(self.home / "digest.json", data)
+            return f"Ranked {data['total']} entries locally"
+
+        self.run(process, self.show_digest)
+
+    def feed_link(self, url):
+        if url.scheme() == "https":
+            QDesktopServices.openUrl(url)
+        if url.scheme() == "abstract":
+            y = self.feed.verticalScrollBar().value()
+            self.expanded.symmetric_difference_update([int(url.path())])
+            self.show_digest()
+            self.feed.verticalScrollBar().setValue(y)
+
+    def show_digest(self):
+        data = read(self.home / "digest.json", {})
+        if getattr(self, "digest_date", None) != data.get("date"):
+            self.expanded.clear()
+            self.digest_date = data.get("date")
+        if not data:
+            return self.feed.setPlainText(
+                "Fetch arXiv and bioRxiv papers here, or turn on daily downloads in Preferences. Your PDFs stay local."
+            )
+        h = f"<h2>{data['date']} · {len(data['items'])} recommendations</h2>"
+        h += esc(" ".join(data["errors"]))
+        for i, item in enumerate(data["items"]):
+            url = bio_url(item["url"]) if item["source"] == "bioRxiv" else item["url"]
+            abstract = item["summary"]
+            text = esc(
+                abstract if i in self.expanded else short(abstract, 580)
+            ).replace("\n", "<br>")
+            if len(abstract) > 580:
+                text += f' <a href="abstract:{i}">{"Show less" if i in self.expanded else "Full abstract"}</a>'
+            h += f"""<p style="color:#ba4908">{item["tier"]} · {esc(item["source"])} · {esc(", ".join(item["hits"]))}</p>
+            <h3><a href="{esc(url)}">{esc(item["title"])}</a></h3><p>{text}</p><br>"""
+        self.feed.setHtml(h)
+
+    def closeEvent(self, event):
+        if self.job:
+            event.ignore()
+            self.busy()
+        else:
+            tunnel.stop()
+            store(self.home / "selection.json", self.active)
+            super().closeEvent(event)
+
+
+def main():
+    app = QApplication(sys.argv)
+    app.setApplicationName(
+        "PaperAtlas Dev"
+        if "PaperAtlas Dev" in sys.executable or "--dev" in sys.argv
+        else "PaperAtlas"
+    )
+    app.setStyle("Fusion")
+    pal = app.palette()
+    pal.setColor(QPalette.Base, QColor("white"))
+    pal.setColor(QPalette.Text, QColor("#1c3441"))
+    pal.setColor(QPalette.WindowText, QColor("#1c3441"))
+    app.setPalette(pal)
+    app.setStyleSheet(CSS)
+    home = Path(QStandardPaths.writableLocation(QStandardPaths.AppLocalDataLocation))
+    if "--self-test" in sys.argv:
+        import ssl
+
+        ssl.create_default_context()
+        from tempfile import TemporaryDirectory
+
+        from PIL import Image
+
+        with TemporaryDirectory() as td:
+            isolated = Path(td)
+            root = isolated / "input"
+            root.mkdir()
+            Image.new("RGB", (128, 128), "white").save(
+                root / "Sample_2026_paper.pdf", "PDF"
+            )
+            store(isolated / "settings.json", dict(root=str(root)))
+            scan(isolated, DEFAULTS | dict(root=str(root)))
+            window = Window(isolated)
+            window.show()
+            window.navigate(1)
+            assert window.list.count() == 1
+            assert not (isolated / "papers" / window.active / "slides.pptx").exists()
+            assert not window.grab().isNull()
+            print(
+                "PaperAtlas self-test passed. Standard data folder:", home, flush=True
+            )
+            window.close()
+        return
+    home.mkdir(parents=True, exist_ok=True)
+    lock = QLockFile(str(home / "session.lock"))
+    if not lock.tryLock(100):
+        QMessageBox.information(None, "PaperAtlas", "PaperAtlas is already running.")
+        return
+    if not (home / "settings.json").exists() and not (home / "active.json").exists():
+        QMessageBox.information(
+            None,
+            "Welcome to PaperAtlas",
+            "Choose a folder of test PDFs or a Zotero data folder. PaperAtlas will index all PDFs inside it and save a local index. Model requests are off by default. Cancel to quit.",
+        )
+        root = QFileDialog.getExistingDirectory(
+            None, "Choose test PDFs or Zotero data folder", str(Path.home())
+        )
+        if not root:
+            return
+        store(home / "settings.json", {"root": root})
+    win = Window(home)
+    win.show()
+    app.exec()
