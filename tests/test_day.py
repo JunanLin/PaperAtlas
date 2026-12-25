@@ -107,3 +107,63 @@ def test_crossref_display_keeps_online_and_print_separate():
     assert "Published in print  ·  2026-01-12" in summary
     assert "2024" not in summary
     assert "2025-12-31" in date_summary(p, {})
+
+
+def test_year_lookup_title_consent_and_identity(monkeypatch):
+    from atlas import discovery
+
+    p = dict(title="A test paper", author="Kendall", first="2017")
+    item = dict(
+        title=p["title"],
+        publication_year=2017,
+        doi="https://doi.org/10.48550/arXiv.1703.04977",
+        authorships=[dict(author=dict(display_name="Kendall, Alex"))],
+    )
+    hits = [item]
+
+    class Response:
+        def json(self):
+            return dict(results=hits)
+
+        content = b'<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>http://arxiv.org/abs/1703.04977v2</id><title>A test paper</title><author><name>Alex Kendall</name></author><author><name>Yarin Gal</name></author><published>2017-03-15T07:27:12Z</published></entry></feed>'
+
+    calls = []
+    monkeypatch.setattr(discovery, "fetch", lambda url: calls.append(url) or Response())
+    monkeypatch.setattr(discovery.time, "sleep", lambda _: None)
+    assert discovery.resolve(p)["first"] == "2017" and not calls
+    result = discovery.resolve(p, allow_title=True)
+    assert result["first"] == "2017-03-15" and result["date_url"].endswith(
+        "1703.04977v1"
+    )
+    assert "doi" not in result
+    assert (
+        discovery.resolve(dict(p, author="Smith"), allow_title=True)["first"] == "2017"
+    )
+    hits.append(item)
+    assert discovery.resolve(p, allow_title=True)["first"] == "2017"
+
+
+def test_pubmed_requires_matching_doi(monkeypatch):
+    from atlas import discovery
+
+    monkeypatch.setattr(discovery.time, "sleep", lambda _: None)
+    p = dict(first="2024")
+
+    def get(url, name):
+        return {
+            "result": {
+                "123": {
+                    "pubdate": "2024 Feb 1",
+                    "articleids": [dict(idtype="doi", value="10.1234/test")],
+                }
+            }
+        }
+
+    discovery.pubmed_dates(p, "10.1234/other", {"pmid": "123"}, get)
+    assert p["first"] == "2024"
+    discovery.pubmed_dates(p, "10.1234/test", {"pmid": "123"}, get)
+    assert p["first"] == "2024-02-01"
+    assert p["date_url"] == "https://pubmed.ncbi.nlm.nih.gov/123/"
+    assert (
+        discovery.resolve(dict(first="2024", date="2024-02-00"))["first"] == "2024-02"
+    )

@@ -305,31 +305,47 @@ class Window(QMainWindow):
             for k in self.visible_ids
             if len(self.db[k]["first"]) < 10
             and not self.db[k].get("manual_date")
-            and (doi_id(self.db[k]) or self.db[k].get("arxiv"))
+            and (
+                doi_id(self.db[k])
+                or self.db[k].get("arxiv")
+                or (self.db[k].get("title") and self.db[k].get("author"))
+            )
         ]
         if not records:
             return QMessageBox.information(
                 self,
                 "Timeline dates",
-                "No incomplete dates with a DOI or arXiv ID in this filter. Manual dates are preserved.",
+                "No eligible incomplete dates in this filter. Manual dates are preserved.",
             )
-        if (
-            QMessageBox.question(
-                self,
-                "Find missing dates",
-                f"Look up {len(records)} filtered papers using DOI or arXiv IDs via Crossref, OpenAlex, arXiv and bioRxiv? The earliest supported day can be a preprint. Only PaperAtlas metadata changes.",
+        missing = sum(not (doi_id(p) or p.get("arxiv")) for p in records)
+        ask = QMessageBox(self)
+        ask.setWindowTitle("Find missing dates")
+        ask.setText(
+            f"{len(records)} incomplete dates, including {sum(len(p['first']) == 4 for p in records)} year-only. Look up public IDs via Crossref, OpenAlex, PubMed, arXiv and bioRxiv? The earliest day may be a preprint."
+        )
+        ask.setStandardButtons(QMessageBox.Cancel)
+        ids = ask.addButton("IDs only", QMessageBox.AcceptRole)
+        ids.setEnabled(missing < len(records))
+        titles = None
+        if missing:
+            ask.setInformativeText(
+                f"{missing} lack IDs. Include titles sends those titles to OpenAlex and checks author names locally."
             )
-            != QMessageBox.Yes
-        ):
-            return
+            titles = ask.addButton("Include titles", QMessageBox.ActionRole)
+        ask.exec()
+        include = titles is not None and ask.clickedButton() == titles
+        if not include:
+            if ask.clickedButton() != ids:
+                return
+            records = [p for p in records if doi_id(p) or p.get("arxiv")]
 
         def task(progress):
             found = issues = 0
             for i, p in enumerate(records, 1):
                 progress(f"Checking date {i} of {len(records)}")
-                updated = resolve(p)
+                updated = resolve(p, allow_title=include)
                 save_date(self.home, updated)
-                found += bool(updated.get("date_url"))
+                found += len(updated["first"]) == 10
                 issues += bool(updated.get("date_errors"))
             return f"Found {found} exact dates for {len(records)} papers · {issues} with incomplete service responses"
 
@@ -909,7 +925,9 @@ class Window(QMainWindow):
             f"Current date: {p['first'] or 'Unknown'} · {p['date_source']}",
             [
                 "Enter date manually",
-                "Look up identifiers online",
+                "Look up identifiers online"
+                if doi_id(p) or p.get("arxiv")
+                else "Look up by sending title to OpenAlex",
                 "Remove manual override",
             ],
             0,
@@ -923,13 +941,6 @@ class Window(QMainWindow):
                     self,
                     "Manual date",
                     "Remove the manual override before looking up a date.",
-                )
-                return
-            if not (doi_id(p) or p["arxiv"]):
-                QMessageBox.information(
-                    self,
-                    "No identifier",
-                    "No DOI or arXiv ID available. Enter the date manually.",
                 )
                 return
             return self.change("date")
@@ -1005,7 +1016,7 @@ class Window(QMainWindow):
                     p["first"], p["date_source"] = p.pop("prior_date")
                     p.pop("manual_date")
             elif kind == "date":
-                p.update(resolve(p))
+                p.update(resolve(p, allow_title=True))
 
             save_date(self.home, p)
             return (

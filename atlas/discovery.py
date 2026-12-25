@@ -48,7 +48,11 @@ def doi_id(p):
 
 def paper_url(p):
     doi = doi_id(p)
-    return "https://doi.org/" + quote(doi) if doi else web_url(p.get("url"))
+    return (
+        "https://doi.org/" + quote(doi)
+        if doi
+        else web_url(p.get("url")) or web_url(p.get("date_url"))
+    )
 
 
 def earlier(p, date, src, url=""):
@@ -98,7 +102,7 @@ def crossref_dates(msg, doi):
 
 
 def read_crossref_dates(p):
-    doi = doi_id(p)
+    doi = doi_id(p) or p.get("matched_doi", "")
     if not doi:
         return {}
     msg = fetch("https://api.crossref.org/works/" + quote(doi)).json().get("message")
@@ -114,7 +118,7 @@ def date_summary(p, dates):
     ]
     if p.get("date"):
         lines.append("Zotero  ·  " + p["date"])
-    lines.extend(["", "Crossref  ·  " + doi_id(p)])
+    lines.extend(["", "Crossref  ·  " + (doi_id(p) or p.get("matched_doi", ""))])
     for key, label in DATE_LABELS.items():
         if key in dates and not (
             key == "published"
@@ -131,8 +135,75 @@ def date_summary(p, dates):
     return "\n".join(lines)
 
 
-def resolve(p):
-    """Use linked identifiers only. Keep partial successes across outages."""
+def matches_title(p, title, author):
+    surname = norm(p.get("author", ""))
+    return bool(
+        surname
+        and norm(title or "") == norm(p["title"])
+        and (" " + norm((author or "").split(",")[0])).endswith(" " + surname)
+    )
+
+
+def title_work(p, get):
+    query = quote(norm(p["title"]), safe="")
+    data = get(
+        "https://api.openalex.org/works?filter=title.search:"
+        + query
+        + "&per_page=25&select=title,doi,publication_year,authorships,locations,ids",
+        "OpenAlex",
+    )
+    matches = []
+    for item in data.get("results") or []:
+        authors = item.get("authorships") or []
+        if not authors or not matches_title(
+            p, item.get("title"), (authors[0].get("author") or {}).get("display_name")
+        ):
+            continue
+        if (
+            p.get("first")
+            and abs((item.get("publication_year") or 0) - int(p["first"][:4])) > 2
+        ):
+            continue
+        matches.append(item)
+    if (
+        len(matches) == 1
+        and not (data.get("meta") or {}).get("next_cursor")
+        and (data.get("meta") or {}).get("count", 0) <= 25
+    ):
+        return matches[0]
+    return {}
+
+
+def pubmed_dates(p, doi, ids, get):
+    pmid = (ids.get("pmid") or "").rstrip("/").split("/")[-1]
+    if not pmid.isdigit():
+        return
+    url = (
+        "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=pubmed&retmode=json&id="
+        + pmid
+    )
+    time.sleep(0.35)
+    record = get(url, "PubMed").get("result", {}).get(pmid, {})
+    if not any(
+        i.get("idtype") == "doi" and i.get("value", "").lower() == doi.lower()
+        for i in record.get("articleids", [])
+    ):
+        return
+    for key in ("epubdate", "pubdate"):
+        try:
+            day = dt.datetime.strptime(record.get(key, ""), "%Y %b %d").date()
+        except (TypeError, ValueError):
+            continue
+        earlier(
+            p,
+            day.isoformat(),
+            "PubMed · " + key,
+            "https://pubmed.ncbi.nlm.nih.gov/" + pmid + "/",
+        )
+
+
+def resolve(p, *, allow_title=False):
+    """Title search requires a separate user action. Never replace the Zotero DOI."""
     p = p.copy()
     if p.get("manual_date"):
         return p
@@ -149,6 +220,26 @@ def resolve(p):
             errors.append(service)
             return [] if xml else {}
 
+    if len(p["first"]) == 4 and re.fullmatch(
+        p["first"] + r"-(0[1-9]|1[0-2])(?:-00)?", p.get("date", "")
+    ):
+        p.update(first=p["date"][:7], date_source="Zotero")
+    by_title = bool(
+        allow_title and not doi and not ar and p.get("title") and p.get("author")
+    )
+    work = title_work(p, get) if by_title else {}
+    if work:
+        doi = doi_id({"doi": work.get("doi") or ""})
+        bio = doi if doi.startswith("10.1101/") else ""
+        for loc in work.get("locations") or []:
+            match = re.search(
+                r"arxiv\.org/abs/(\d{4}\.\d{4,5})",
+                loc.get("landing_page_url") or "",
+                re.I,
+            )
+            if match:
+                ar = match[1]
+                break
     if doi and not doi.lower().startswith("10.48550/arxiv."):
         cross = "https://api.crossref.org/works/" + quote(doi)
         msg = get(cross, "Crossref").get("message", {})
@@ -161,13 +252,15 @@ def resolve(p):
                     earlier(journal, date, key, cross)
             if journal["first"]:
                 p.update(journal_date=journal["first"], journal_url=cross)
-        if not bio and not ar:
-            data = get(
+        if not bio and (not ar or work):
+            data = work or get(
                 "https://api.openalex.org/works/https://doi.org/"
                 + quote(doi)
-                + "?select=locations",
+                + "?select=locations,ids",
                 "OpenAlex",
             )
+            if len(p["first"]) < 10:
+                pubmed_dates(p, doi, data.get("ids") or {}, get)
             for loc in data.get("locations") or []:
                 url = (loc.get("landing_page_url") or "") + " " + (loc.get("doi") or "")
                 match = re.search(
@@ -185,6 +278,10 @@ def resolve(p):
         for entry in get(
             "https://export.arxiv.org/api/query?id_list=" + ar, "arXiv", True
         ):
+            if by_title and not matches_title(
+                p, entry.get("title"), (entry.get("authors") or [{}])[0].get("name")
+            ):
+                continue
             if re.fullmatch(
                 r"https?://arxiv\.org/abs/" + re.escape(ar) + r"(?:v\d+)?",
                 entry.get("id", ""),
@@ -207,6 +304,8 @@ def resolve(p):
                     "bioRxiv v" + version + " · " + bio,
                     "https://www.biorxiv.org/content/" + quote(bio) + "v" + version,
                 )
+    if by_title and work and p.get("date_url"):
+        p["matched_doi"] = doi
     p.update(checked=str(dt.date.today()), date_errors=errors)
     return p
 
