@@ -6,7 +6,7 @@ import traceback
 from html import escape as esc
 from pathlib import Path
 
-from PySide6.QtCore import QLockFile, QStandardPaths, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QLockFile, QStandardPaths, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QPalette
 from PySide6.QtWidgets import (
     QApplication,
@@ -31,7 +31,17 @@ from PySide6.QtWidgets import (
 from .batch import plan, previous, run_batch
 from .connect import configure as setup_strata
 from .decks import short, write_deck
-from .discovery import bio_url, digest, resolve
+from .discovery import (
+    bio_url,
+    date_summary,
+    digest,
+    doi_id,
+    paper_url,
+    read_crossref_dates,
+    resolve,
+    save_date,
+    web_url,
+)
 from .extract import reviewed
 from .index import load, scan
 from .installer import VERSION, install, managed
@@ -230,6 +240,7 @@ class Window(QMainWindow):
                 button("Papers", lambda: self.list.setHidden(not self.list.isHidden())),
                 self.preview_button,
                 button("OpenAlex counts", self.counts),
+                button("Find missing dates", self.find_dates),
                 None,
                 button("−", lambda: self.map.zoom(0.7)),
                 button("+", lambda: self.map.zoom(1.45)),
@@ -285,6 +296,44 @@ class Window(QMainWindow):
         self.run(
             lambda progress: packet(p, folder, progress), lambda: open_file(folder)
         )
+
+    def find_dates(self):
+        if self.job:
+            return self.busy()
+        records = [
+            self.db[k].copy()
+            for k in self.visible_ids
+            if len(self.db[k]["first"]) < 10
+            and not self.db[k].get("manual_date")
+            and (doi_id(self.db[k]) or self.db[k].get("arxiv"))
+        ]
+        if not records:
+            return QMessageBox.information(
+                self,
+                "Timeline dates",
+                "No incomplete dates with a DOI or arXiv ID in this filter. Manual dates are preserved.",
+            )
+        if (
+            QMessageBox.question(
+                self,
+                "Find missing dates",
+                f"Look up {len(records)} filtered papers using DOI or arXiv IDs via Crossref, OpenAlex, arXiv and bioRxiv? The earliest supported day can be a preprint. Only PaperAtlas metadata changes.",
+            )
+            != QMessageBox.Yes
+        ):
+            return
+
+        def task(progress):
+            found = issues = 0
+            for i, p in enumerate(records, 1):
+                progress(f"Checking date {i} of {len(records)}")
+                updated = resolve(p)
+                save_date(self.home, updated)
+                found += bool(updated.get("date_url"))
+                issues += bool(updated.get("date_errors"))
+            return f"Found {found} exact dates for {len(records)} papers · {issues} with incomplete service responses"
+
+        self.run(task, self.refresh)
 
     def counts(self):
         from .discovery import citation_counts
@@ -642,6 +691,24 @@ class Window(QMainWindow):
         <h2 style="font-size:22px">{esc(p["title"])}</h2>
         <p>{esc(p["author"])} · {esc(p["first"])} ({esc(p["date_source"])})<br>
         {esc(previous(p))} · {len(refs)} citation matches</p>"""
+        links = []
+        if url := paper_url(p):
+            links.append(f'<a href="{esc(url)}">Open original paper ↗</a>')
+        if not p.get("manual_date") and (source := web_url(p.get("date_url"))):
+            if source.startswith("https://api.crossref.org/works/"):
+                links.append('<a href="paperatlas:dates">Verify date</a>')
+            else:
+                links.append(f'<a href="{esc(source)}">Verify date ↗</a>')
+        if (
+            p.get("journal_date")
+            and p["journal_date"] != p["first"]
+            and web_url(p.get("journal_url"))
+        ):
+            links.append(
+                f'<a href="paperatlas:dates">Journal publication · {esc(p["journal_date"])}</a>'
+            )
+        if links:
+            h += "<p>" + " · ".join(links) + "</p>"
         h += "<h3>Abstract</h3>" + esc(p["abstract"] or "No abstract available.")
         self.doc.display(
             h,
@@ -663,7 +730,46 @@ class Window(QMainWindow):
             self.checked.update(ids)
         self.filter()
 
+    def show_dates(self):
+        p = self.paper().copy()
+        dates = p.get("crossref_dates", {}).copy()
+
+        def show():
+            dialog = QMessageBox(self)
+            dialog.setWindowTitle("Publication dates")
+            dialog.setTextFormat(Qt.PlainText)
+            dialog.setText(date_summary(p, dates))
+            dialog.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            dialog.setStandardButtons(QMessageBox.Close)
+            publisher = dialog.addButton("Open paper", QMessageBox.ActionRole)
+            raw = dialog.addButton("Crossref JSON", QMessageBox.ActionRole)
+            dialog.exec()
+            if dialog.clickedButton() == publisher:
+                self.jump(paper_url(p))
+            elif dialog.clickedButton() == raw:
+                self.jump(p.get("journal_url") or p["date_url"])
+
+        if dates or self.job:
+            return show()
+
+        def load_dates(progress):
+            progress("Reading publication dates from Crossref…")
+            import requests
+
+            try:
+                dates.update(read_crossref_dates(p))
+            except (requests.RequestException, ValueError):
+                return "Crossref unavailable · showing saved date"
+            return "Publication dates · Crossref"
+
+        self.run(load_dates, show)
+
     def jump(self, k):
+        if k == "paperatlas:dates":
+            return self.show_dates()
+        if web_url(k):
+            QDesktopServices.openUrl(QUrl(k))
+            return
         if k in self.db:
             self.active = k
             self.search.clear()
@@ -819,7 +925,7 @@ class Window(QMainWindow):
                     "Remove the manual override before looking up a date.",
                 )
                 return
-            if not (p["doi"] or p["arxiv"]):
+            if not (doi_id(p) or p["arxiv"]):
                 QMessageBox.information(
                     self,
                     "No identifier",
@@ -900,7 +1006,6 @@ class Window(QMainWindow):
                     p.pop("manual_date")
             elif kind == "date":
                 p.update(resolve(p))
-            from .discovery import save_date
 
             save_date(self.home, p)
             return (
@@ -908,6 +1013,11 @@ class Window(QMainWindow):
                 + (p["first"] or "No match")
                 + " · "
                 + p["date_source"]
+                + (
+                    " · unavailable: " + ", ".join(p["date_errors"])
+                    if kind == "date" and p.get("date_errors")
+                    else ""
+                )
             )
 
         self.run(process, self.refresh)

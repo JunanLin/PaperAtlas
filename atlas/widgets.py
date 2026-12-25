@@ -235,9 +235,7 @@ def settings(parent):
     daily = QCheckBox("Fetch public feeds daily while PaperAtlas is open")
     daily.setChecked(cfg["daily"])
     f.addRow(daily)
-    check = QCheckBox(
-        "Look up public identifiers for new papers online (OpenAlex, arXiv, bioRxiv)"
-    )
+    check = QCheckBox("Look up new papers online (Crossref, OpenAlex, arXiv, bioRxiv)")
     check.setChecked(cfg["lookup"])
     f.addRow(check)
     actions = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)

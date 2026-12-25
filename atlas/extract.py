@@ -96,6 +96,8 @@ def identifiers(p, body):
         if re.match(r"(19|20)\d\d-\d\d-\d\d$", p["date"]) and "00" not in p["date"][5:]
         else p["year"]
     )
+    if re.fullmatch(r"(?:19|20)\d\d-(?:0[1-9]|1[0-2])(?:-00)?", p["date"]):
+        p["first"] = p["date"][:7]
     p["date_source"] = "Zotero or filename"
     if ar:
         code = ar[1]

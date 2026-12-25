@@ -4,7 +4,7 @@ import datetime as dt
 import html
 import re
 import time
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import feedparser
 import requests
@@ -18,50 +18,196 @@ def fetch(url):
     return r
 
 
-def earlier(p, date, src):
-    if re.fullmatch(r"(?:19|20)\d\d-\d\d-\d\d", date or ""):
-        dt.date.fromisoformat(date)
-        if not p["first"] or date < p["first"] or date.startswith(p["first"]):
-            p.update(first=date, date_source=src)
+def web_url(value):
+    value = (value or "").strip()
+    try:
+        u = urlsplit(value)
+        if (
+            u.scheme in ("http", "https")
+            and u.hostname
+            and u.username is None
+            and not re.search(r"[\x00-\x20\\]", value)
+        ):
+            return value
+    except ValueError:
+        pass
+    return ""
+
+
+def doi_id(p):
+    raw = (p.get("doi") or "").strip()
+    if not raw:
+        raw = (
+            re.sub(r"^https?://(?:dx\.)?doi\.org/", "", p.get("url", ""), flags=re.I)
+            .split("?")[0]
+            .split("#")[0]
+        )
+    raw = re.sub(r"^(?:doi:\s*|https?://(?:dx\.)?doi\.org/)", "", raw, flags=re.I)
+    return raw if re.fullmatch(r"10\.\d{4,9}/[^\s]+", raw) else ""
+
+
+def paper_url(p):
+    doi = doi_id(p)
+    return "https://doi.org/" + quote(doi) if doi else web_url(p.get("url"))
+
+
+def earlier(p, date, src, url=""):
+    try:
+        if (
+            not re.fullmatch(r"(?:19|20)\d\d-\d\d-\d\d", date or "")
+            or dt.date.fromisoformat(date) > dt.date.today()
+        ):
+            return
+    except ValueError:
+        return
+    if (
+        not p["first"]
+        or date < p["first"]
+        or (
+            date.startswith(p["first"])
+            and (date != p["first"] or not p.get("date_url"))
+        )
+    ):
+        p.update(first=date, date_source=src, date_url=url)
+
+
+DATE_LABELS = {
+    "published-online": "Published online",
+    "published-print": "Published in print",
+    "posted": "Posted",
+    "published": "Publication date",
+}
+
+
+def crossref_dates(msg, doi):
+    dates = {}
+    if (
+        not isinstance(msg, dict)
+        or not doi
+        or msg.get("DOI", "").casefold() != doi.casefold()
+    ):
+        return dates
+    for key in DATE_LABELS:
+        parts = (msg.get(key) or {}).get("date-parts") or [[]]
+        if len(parts[0]) == 3 and all(type(i) is int for i in parts[0]):
+            try:
+                dates[key] = dt.date(*parts[0]).isoformat()
+            except ValueError:
+                continue
+    return dates
+
+
+def read_crossref_dates(p):
+    doi = doi_id(p)
+    if not doi:
+        return {}
+    msg = fetch("https://api.crossref.org/works/" + quote(doi)).json().get("message")
+    return crossref_dates(msg, doi)
+
+
+def date_summary(p, dates):
+    lines = [
+        p["title"],
+        "",
+        "Timeline date  ·  " + p["first"],
+        "Source  ·  " + p["date_source"],
+    ]
+    if p.get("date"):
+        lines.append("Zotero  ·  " + p["date"])
+    lines.extend(["", "Crossref  ·  " + doi_id(p)])
+    for key, label in DATE_LABELS.items():
+        if key in dates and not (
+            key == "published"
+            and dates[key]
+            in [
+                dates.get("published-online"),
+                dates.get("published-print"),
+                dates.get("posted"),
+            ]
+        ):
+            lines.append(label + "  ·  " + dates[key])
+    if not dates:
+        lines.append("No additional dates available. Showing the saved record.")
+    return "\n".join(lines)
 
 
 def resolve(p):
-    """Use linked identifiers only. Do not merge publications by fuzzy title."""
+    """Use linked identifiers only. Keep partial successes across outages."""
     p = p.copy()
-    ar = p["arxiv"]
-    doi = p["doi"]
+    if p.get("manual_date"):
+        return p
+    doi = doi_id(p)
+    ar = p.get("arxiv", "")
     bio = doi if doi.lower().startswith("10.1101/") else ""
-    if doi and not ar and not bio:
-        data = fetch(
-            "https://api.openalex.org/works/https://doi.org/"
-            + quote(doi)
-            + "?select=locations,publication_date"
-        ).json()
-        earlier(p, data.get("publication_date"), "OpenAlex")
-        for loc in data.get("locations", []):
-            url = (loc.get("landing_page_url") or "") + " " + (loc.get("doi") or "")
-            m = re.search(
-                r"arxiv(?:\.org/(?:abs|pdf)/|\.)(\d{4}\.\d{4,5})", url, re.IGNORECASE
+    errors = []
+
+    def get(url, service, xml=False):
+        try:
+            r = fetch(url)
+            return feedparser.parse(r.content).entries if xml else r.json()
+        except (requests.RequestException, ValueError):
+            errors.append(service)
+            return [] if xml else {}
+
+    if doi and not doi.lower().startswith("10.48550/arxiv."):
+        cross = "https://api.crossref.org/works/" + quote(doi)
+        msg = get(cross, "Crossref").get("message", {})
+        if isinstance(msg, dict) and msg.get("DOI", "").casefold() == doi.casefold():
+            journal = {"first": ""}
+            p["crossref_dates"] = crossref_dates(msg, doi)
+            for key, date in p["crossref_dates"].items():
+                earlier(p, date, "Crossref · " + key, cross)
+                if msg.get("type") == "journal-article" and key != "posted":
+                    earlier(journal, date, key, cross)
+            if journal["first"]:
+                p.update(journal_date=journal["first"], journal_url=cross)
+        if not bio and not ar:
+            data = get(
+                "https://api.openalex.org/works/https://doi.org/"
+                + quote(doi)
+                + "?select=locations",
+                "OpenAlex",
             )
-            if m:
-                ar = m[1]
-            m = re.search(r"10\.1101/[.\d]+", url)
-            if m:
-                bio = m[0]
-    if ar:
+            for loc in data.get("locations") or []:
+                url = (loc.get("landing_page_url") or "") + " " + (loc.get("doi") or "")
+                match = re.search(
+                    r"arxiv(?:\.org/(?:abs|pdf)/|\.)(\d{4}\.\d{4,5})", url, re.I
+                )
+                if match:
+                    ar = match[1]
+                match = re.search(r"10\.1101/[.\d]+", url)
+                if match:
+                    bio = match[0]
+    if doi.lower().startswith("10.48550/arxiv."):
+        ar = doi.split(".", 2)[-1]
+    if re.fullmatch(r"\d{4}\.\d{4,5}", ar):
         time.sleep(3.1)
-        for entry in feedparser.parse(
-            fetch("https://export.arxiv.org/api/query?id_list=" + ar).content
-        ).entries:
-            if "/abs/" + ar in entry.id:
-                earlier(p, entry.published[:10], "arXiv v1 · " + ar)
+        for entry in get(
+            "https://export.arxiv.org/api/query?id_list=" + ar, "arXiv", True
+        ):
+            if re.fullmatch(
+                r"https?://arxiv\.org/abs/" + re.escape(ar) + r"(?:v\d+)?",
+                entry.get("id", ""),
+            ):
+                earlier(
+                    p,
+                    entry.get("published", "")[:10],
+                    "arXiv v1 · " + ar,
+                    "https://arxiv.org/abs/" + ar + "v1",
+                )
                 p["arxiv"] = ar
     if bio:
-        for row in fetch(
-            "https://api.biorxiv.org/details/biorxiv/" + quote(bio)
-        ).json()["collection"]:
-            earlier(p, row["date"], "bioRxiv v" + str(row["version"]) + " · " + bio)
-    p["checked"] = str(dt.date.today())
+        data = get("https://api.biorxiv.org/details/biorxiv/" + quote(bio), "bioRxiv")
+        for row in data.get("collection") or []:
+            version = str(row.get("version", ""))
+            if row.get("doi", "").lower() == bio.lower() and version.isdigit():
+                earlier(
+                    p,
+                    row.get("date"),
+                    "bioRxiv v" + version + " · " + bio,
+                    "https://www.biorxiv.org/content/" + quote(bio) + "v" + version,
+                )
+    p.update(checked=str(dt.date.today()), date_errors=errors)
     return p
 
 

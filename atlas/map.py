@@ -148,6 +148,8 @@ class Timeline(QWidget):
             self.setToolTip(
                 (self.db[k]["first"] or "Undated")
                 + " · "
+                + self.db[k].get("date_source", "")
+                + " · "
                 + self.db[k]["title"]
                 + " · "
                 + (
