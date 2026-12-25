@@ -2,7 +2,7 @@
 
 from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE as Shape
-from PySide6.QtCore import QRectF, Qt, QTimer
+from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QImage, QPainter
 from PySide6.QtWidgets import (
     QDialog,
@@ -166,11 +166,37 @@ class PaperView(QScrollArea):
     def __init__(self, jump):
         super().__init__()
         self.jump = jump
+        bar = self.verticalScrollBar()
+        self.scroll = QPropertyAnimation(bar, b"value", self)
+        self.scroll.setDuration(650)
+        self.scroll.setEasingCurve(QEasingCurve.InOutCubic)
+        bar.sliderPressed.connect(self.scroll.stop)
+        self.pending = QTimer(self)
+        self.pending.setSingleShot(True)
+        self.pending.timeout.connect(self.scroll_to_matches)
+        self.matches_button = None
         self.setWidgetResizable(True)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setStyleSheet("QScrollArea {border:0;background:white}")
 
+    def wheelEvent(self, event):
+        self.scroll.stop()
+        self.pending.stop()
+        super().wheelEvent(event)
+
+    def scroll_to_matches(self):
+        bar = self.verticalScrollBar()
+        self.widget().layout().activate()
+        end = min(bar.maximum(), max(0, self.matches_button.y() - 12))
+        if end > bar.value():
+            self.scroll.setStartValue(bar.value())
+            self.scroll.setEndValue(end)
+            self.scroll.start()
+
     def display(self, header, deck=None, refs=None):
+        self.pending.stop()
+        self.scroll.stop()
+        self.matches_button = None
         page = QWidget()
         page.setStyleSheet("background:white")
         layout = QVBoxLayout(page)
@@ -197,19 +223,25 @@ class PaperView(QScrollArea):
                         layout.addWidget(InlineSlide(slide, prs.slide_width))
                 except Exception:
                     text(
-                        "Unable to preview this file. Open Slides to inspect the PowerPoint."
+                        "Unable to preview this file. Use More → Open Slide File to inspect the PowerPoint."
                     )
             else:
                 text(
                     '<p style="color:#ba4908"><b>Choose Review paper to generate slides.</b></p>'
                 )
             toggle = button("", lambda: None)
+            self.matches_button = toggle
             toggle.setCheckable(True)
             layout.addWidget(toggle)
             links = text("".join(refs))
 
             def expand(on):
+                self.pending.stop()
+                self.scroll.stop()
                 links.setVisible(on)
+                if on:
+                    # Wait for Qt to recompute the wrapped text and scroll range.
+                    self.pending.start(30)
                 toggle.setText(
                     ("▾" if on else "▸") + f" Library citation matches ({len(refs)})"
                 )

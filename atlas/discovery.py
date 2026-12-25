@@ -431,6 +431,22 @@ def citation_counts(records, progress):
     return counts
 
 
+def save_digest(home, data):
+    """Preserve the previous same-day selection when a refresh changes it."""
+    from .library import read, store
+
+    folder = home / "digests"
+    path = folder / (data["date"] + ".json")
+    old = read(path)
+    if old and old["items"] != data["items"]:
+        n = 1
+        while (archive := folder / f"{data['date']}_earlier {n:03}.json").exists():
+            n += 1
+        store(archive, old)
+    store(path, data)
+    store(home / "digest.json", data)
+
+
 def save_date(home, p):
     """A date edit must never overwrite hand-edited decks or review notes."""
     from .library import store

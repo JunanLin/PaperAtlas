@@ -42,6 +42,7 @@ from .discovery import (
     read_crossref_dates,
     resolve,
     save_date,
+    save_digest,
     web_url,
 )
 from .extract import reviewed
@@ -212,6 +213,7 @@ class Window(QMainWindow):
         more = button("More", lambda: None)
         menu = QMenu(more)
         for name, func in [
+            ("Open Slide File", lambda: self.file("slides.pptx")),
             ("Review Markdown", lambda: self.file("review.md")),
             ("Edit source Markdown", self.source_options),
             ("Export original pages", self.layout_packet),
@@ -223,12 +225,17 @@ class Window(QMainWindow):
             ),
         ]:
             action = menu.addAction(name, func)
+            if name == "Open Slide File":
+                self.open_slides = action
             if name == "Review Markdown":
                 self.summary_action = action
         more.setMenu(menu)
+        self.preview_button = button("Preview slides", self.preview_slides)
+        self.slides_button = button("Slides", lambda: self.file("slides.pptx"))
         self.actions = [
             button("PDF", lambda: open_file(self.paper()["path"])),
-            button("Slides", lambda: self.file("slides.pptx")),
+            self.slides_button,
+            self.preview_button,
             button("Review paper", lambda: self.batch(True), "primary"),
             more,
         ]
@@ -257,11 +264,9 @@ class Window(QMainWindow):
                 button("OpenAlex counts", self.counts),
             )
         )
-        self.preview_button = button("Preview slides", self.preview_slides, "primary")
         controls_layout.addLayout(
             row(
                 self.papers_toggle,
-                self.preview_button,
                 None,
                 button("−", lambda: self.map.zoom(0.7)),
                 button("+", lambda: self.map.zoom(1.45)),
@@ -296,6 +301,16 @@ class Window(QMainWindow):
                 label("Public feeds ranked locally against your keywords."),
                 None,
                 button("Fetch new papers", self.fetch, "primary"),
+            )
+        )
+        self.history = QComboBox()
+        self.history.currentIndexChanged.connect(lambda _: self.show_digest())
+        dl.addLayout(
+            row(
+                label("Digest history"),
+                self.history,
+                None,
+                label("Limits for the next fetch"),
             )
         )
         controls = []
@@ -444,8 +459,11 @@ class Window(QMainWindow):
             self.map_selection = False
             self.render()
         else:
-            self.map_selection = True
-            self.list.setCurrentRow(self.visible_ids.index(k))
+            row_index = self.visible_ids.index(k)
+            if self.list.currentRow() == row_index:
+                self.select(self.list.currentItem())
+            else:
+                self.list.setCurrentRow(row_index)
 
     def navigate(self, i):
         if self.view.indexOf(self.detail) < 0:
@@ -453,6 +471,9 @@ class Window(QMainWindow):
         self.close_panel.setVisible(i == 1)
         self.map_selection = False
         self.on_map = i == 1
+        self.slides_button.setVisible(not self.on_map)
+        self.preview_button.setVisible(self.on_map)
+        self.open_slides.setVisible(self.on_map)
         self.list.setHidden(i == 1)
         self.papers_toggle.setText("Show list")
         self.select_all.setVisible(i == 0)
@@ -654,7 +675,7 @@ class Window(QMainWindow):
             c.setCurrentText(old)
             c.blockSignals(False)
         self.filter()
-        self.show_digest()
+        self.load_history()
 
     def filter(self, *args):
         current = self.active
@@ -715,6 +736,8 @@ class Window(QMainWindow):
         self.active = item.data(Qt.UserRole) if item else ""
         if self.on_map:
             self.map_selection = bool(item)
+            if item:
+                self.map.focus_paper()
         self.render()
 
     def render(self):
@@ -722,7 +745,8 @@ class Window(QMainWindow):
         for b in self.actions:
             b.setEnabled(bool(p))
         deck = self.deck_path(p)
-        self.actions[1].setEnabled(bool(deck))
+        self.slides_button.setEnabled(bool(deck))
+        self.open_slides.setEnabled(bool(deck))
         self.preview_button.setEnabled(bool(deck))
         self.preview_button.setToolTip(
             "Open slides in the map"
@@ -987,6 +1011,7 @@ class Window(QMainWindow):
     def preview_slides(self):
         if not self.deck_path(self.paper()) or not self.map_selection:
             return
+        self.map.cancel_pan()
         self.detail.hide()
         try:
             self.preview.load(self.home / "papers" / self.active / "slides.pptx")
@@ -1112,11 +1137,10 @@ class Window(QMainWindow):
 
         def process(progress):
             data = digest(self.db.values(), self.cfg, progress)
-            store(self.home / "digests" / (data["date"] + ".json"), data)
-            store(self.home / "digest.json", data)
+            save_digest(self.home, data)
             return f"Ranked {data['total']} entries locally"
 
-        self.run(process, self.show_digest)
+        self.run(process, lambda: self.load_history(latest=True))
 
     def feed_link(self, url):
         if url.scheme() == "https":
@@ -1127,11 +1151,36 @@ class Window(QMainWindow):
             self.show_digest()
             self.feed.verticalScrollBar().setValue(y)
 
-    def show_digest(self):
-        data = read(self.home / "digest.json", {})
-        if getattr(self, "digest_date", None) != data.get("date"):
+    def load_history(self, latest=False):
+        if latest:
             self.expanded.clear()
-            self.digest_date = data.get("date")
+        previous = self.history.currentData()
+        paths = sorted((self.home / "digests").glob("????-??-??*.json"), reverse=True)
+        current = read(self.home / "digest.json", {}).get("date")
+        self.history.blockSignals(True)
+        self.history.clear()
+        if current:
+            self.history.addItem("Latest · " + current, "digest.json")
+        for path in paths:
+            if path.stem == current:
+                continue
+            day, _, suffix = path.stem.partition("_earlier ")
+            label_text = day + (
+                f" · Earlier list {int(suffix)}" if suffix.isdigit() else ""
+            )
+            self.history.addItem(label_text, str(path.relative_to(self.home)))
+        if previous and not latest:
+            self.history.setCurrentIndex(max(0, self.history.findData(previous)))
+        self.history.setEnabled(self.history.count() > 1)
+        self.history.blockSignals(False)
+        self.show_digest()
+
+    def show_digest(self):
+        path = self.history.currentData() or "digest.json"
+        data = read(self.home / path, {})
+        if getattr(self, "digest_key", None) != (path, data.get("date")):
+            self.expanded.clear()
+            self.digest_key = (path, data.get("date"))
         if not data:
             return self.feed.setPlainText(
                 "Fetch arXiv and bioRxiv papers here, or turn on daily downloads in Preferences. Your PDFs stay local."

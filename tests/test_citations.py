@@ -1,7 +1,7 @@
 import os
 
 import pytest
-from PySide6.QtCore import QPointF
+from PySide6.QtCore import QAbstractAnimation, QPointF
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from atlas.app import Window
@@ -132,3 +132,54 @@ def test_journal_type_refresh_preserves_reviews(tmp_path, monkeypatch):
     assert read(path) == dict(old, is_journal=True)
     assert path.with_name("slides.pptx").read_text() == "user edits"
     assert "0 updated" in scan(tmp_path, dict(root=str(tmp_path)))
+
+
+def test_center_animation(app):
+    from PySide6.QtTest import QTest
+
+    widget = Timeline(lambda _: None)
+    widget.resize(800, 500)
+    widget.show()
+    p = dict(
+        id="a",
+        first="2020",
+        topics=["Test"],
+        links={},
+        doi="",
+        title="Example",
+        author="A",
+    )
+    widget.draw(p, {"a": p})
+    widget.focus_paper()
+    QTest.qWait(80)
+    assert widget.pan.state() == QAbstractAnimation.Running
+    widget.pan.setCurrentTime(widget.pan.duration())
+    center = widget.offset + widget.nodes["a"][0] * widget.z
+    assert (center - QPointF(400, 263)).manhattanLength() < 1
+    widget.focus_paper()
+    widget.zoom(1.5)
+    assert not widget.center_timer.isActive()
+    widget.close()
+
+
+def test_expand_scroll_and_navigate(app):
+    from PySide6.QtTest import QTest
+
+    from atlas.preview import PaperView
+
+    view = PaperView(lambda _: None)
+    view.resize(360, 300)
+    view.display("<p>Abstract</p>" * 22, refs=["<p>Reference</p>"] * 25)
+    view.show()
+    QTest.qWait(60)
+    bar = view.verticalScrollBar()
+    start = bar.maximum()
+    bar.setValue(start)
+    view.matches_button.click()
+    QTest.qWait(120)
+    assert view.scroll.state() == QAbstractAnimation.Running
+    view.scroll.setCurrentTime(view.scroll.duration())
+    assert bar.value() > start
+    view.display("Another paper")
+    assert bar.value() == 0
+    view.close()

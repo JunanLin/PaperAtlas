@@ -2,7 +2,7 @@ from collections import Counter
 from datetime import date, timedelta
 from math import hypot, log1p
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
+from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QTimer, QVariantAnimation
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
@@ -36,10 +36,18 @@ class Timeline(QWidget):
         self.fitted = True
         self.z = self.target = 1
         self.offset = QPointF()
+        self.pan = QVariantAnimation(self)
+        self.pan.setDuration(460)
+        self.pan.setEasingCurve(QEasingCurve.InOutCubic)
+        self.pan.valueChanged.connect(self.move_map)
+        self.center_timer = QTimer(self)
+        self.center_timer.setSingleShot(True)
+        self.center_timer.timeout.connect(self.center_selected)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.step)
         self.setMouseTracking(True)
         self.drag = None
+        self.pressed_id = None
         self.setMinimumHeight(300)
 
     def cache(self, p):
@@ -59,6 +67,8 @@ class Timeline(QWidget):
         self.dates = {k: position(v, mode, self.info[k][0]) for k, v in db.items()}
         self.segments = []
         self.active = p["id"] if p else ""
+        if not self.active:
+            self.cancel_pan()
         self.db = db
         signature = sorted(
             (
@@ -133,18 +143,50 @@ class Timeline(QWidget):
             self.fit()
         self.update()
 
+    def move_map(self, offset):
+        self.offset = offset
+        self.update()
+
+    def cancel_pan(self):
+        self.pan.stop()
+        self.center_timer.stop()
+
+    def focus_paper(self):
+        self.cancel_pan()
+        self.timer.stop()
+        self.target = self.z
+        self.fitted = False
+        # The details panel changes the map width on first selection.
+        self.center_timer.start(20)
+
+    def center_selected(self):
+        if self.active not in self.nodes or not self.isVisible():
+            return
+        center = QPointF(self.width() / 2, (self.height() + 26) / 2)
+        self.pan.setStartValue(self.offset)
+        self.pan.setEndValue(center - self.nodes[self.active][0] * self.z)
+        self.pan.start()
+
     def resizeEvent(self, event):
+        moving = (
+            self.center_timer.isActive()
+            or self.pan.state() == QVariantAnimation.Running
+        )
         if self.fitted:
             self.fit()
         elif self.active in self.nodes:
+            # Keep the dot visible as the details panel takes space.
             point = self.offset + self.nodes[self.active][0] * self.z
             self.offset += QPointF(
                 max(16, min(self.width() - 16, point.x())) - point.x(),
                 max(42, min(self.height() - 16, point.y())) - point.y(),
             )
+            if moving:
+                self.focus_paper()
         super().resizeEvent(event)
 
     def fit(self):
+        self.cancel_pan()
         self.timer.stop()
         self.fitted = True
         if self.nodes:
@@ -159,6 +201,7 @@ class Timeline(QWidget):
             self.update()
 
     def zoom(self, factor, point=None):
+        self.cancel_pan()
         self.fitted = False
         self.anchor = point or QPointF(self.rect().center())
         self.target = min(12, max(0.005, self.target * factor))
@@ -177,13 +220,16 @@ class Timeline(QWidget):
         self.zoom(1.002 ** max(-300, min(300, e.angleDelta().y())), e.position())
 
     def mouseDoubleClickEvent(self, e):
-        k = self.hit(e.position())
+        # The first click can move the dot before Qt delivers the second.
+        k = self.pressed_id if self.pressed_id in self.nodes else self.hit(e.position())
         if k:
             self.drag = None
             self.select(k)
             self.preview()
 
     def mousePressEvent(self, e):
+        self.cancel_pan()
+        self.pressed_id = self.hit(e.position())
         self.drag = self.start = e.position()
 
     def mouseMoveEvent(self, e):

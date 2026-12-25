@@ -167,3 +167,19 @@ def test_pubmed_requires_matching_doi(monkeypatch):
     assert (
         discovery.resolve(dict(first="2024", date="2024-02-00"))["first"] == "2024-02"
     )
+
+
+def test_digest_history(tmp_path):
+    from atlas.discovery import save_digest
+    from atlas.library import read
+
+    first = dict(date="2026-01-01", items=[{"title": "A"}])
+    second = dict(first, items=[{"title": "B"}])
+    third = dict(second, date="2026-01-02")
+    for record in [first, first, second, third]:
+        save_digest(tmp_path, record)
+    folder = tmp_path / "digests"
+    assert len(list(folder.glob("*.json"))) == 3
+    assert read(folder / "2026-01-01_earlier 001.json") == first
+    assert read(folder / "2026-01-01.json") == second
+    assert read(tmp_path / "digest.json") == third
