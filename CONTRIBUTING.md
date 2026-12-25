@@ -4,10 +4,10 @@ Keep one Git checkout per developer, such as `~/Repositories/PaperAtlas`. Use Py
 
 ## Local changes
 
-1. Create a short-lived branch from main. Install the development dependencies from requirements-dev.txt and run `python main.py --dev`. Development and regular builds have separate Application Support folders. Only open one writer per profile.
-2. Use small synthetic fixtures. Run `ruff format --check atlas tests`, `ruff check atlas tests`, `python -m pytest -q` and `QT_QPA_PLATFORM=offscreen python main.py --self-test`.
+1. Create a short-lived branch from main. Run `uv sync --locked` and `uv run --locked python main.py --dev`. Use `uv add` for runtime dependencies or `uv add --dev` for tooling. Commit pyproject.toml and uv.lock together. Development and regular builds have separate Application Support folders. Only open one writer per profile.
+2. Use small synthetic fixtures. Run `uv run --locked ruff format --check atlas tests`, `uv run --locked ruff check atlas tests`, `uv run --locked python -m pytest -q` and `QT_QPA_PLATFORM=offscreen uv run --locked python main.py --self-test`.
 3. For prompt changes, use an authorized paper outside Git. Compare the untouched output to a previously checked reference. Verify task coverage, scope, baselines, units, uncertainty, page quotations, cropped images and rendered text. Never use a personal API key in CI.
-4. Build only for testing or distribution. Run `sh packaging/dev.sh` with the project environment active. It replaces the local development app and archive in dist. Do not copy builds into dated conversation directories.
+4. Build only for testing or distribution. Run `uv run --locked sh packaging/dev.sh`. It replaces the local development app and archive in dist. Do not copy builds into dated conversation directories.
 
 ## When GitHub collaboration begins
 

@@ -67,7 +67,7 @@ def install(progress, root=ROOT):
         )
     uv = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent)) / "uv"
     if not uv.is_file():
-        raise RuntimeError("Install uv from requirements.txt or use the packaged app.")
+        raise RuntimeError("Run uv sync --locked or use the packaged app.")
     root.mkdir(parents=True, exist_ok=True)
     folder = Path(tempfile.mkdtemp(prefix="environment-", dir=root))
     try:

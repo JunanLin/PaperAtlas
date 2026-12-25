@@ -29,19 +29,23 @@ The default timeline uses Zotero dates, filename years and inferred arXiv months
 
 ## Development
 
-Use Python 3.12 in a virtual environment. Runtime dependencies are in requirements.txt. The development lock is from macOS arm64.
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) once. Run these commands from the repository root. uv selects Python 3.12, downloads it if needed and manages the project's local `.venv`. No activation is required.
 
 ```sh
-python3.12 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements-dev.txt
-python main.py --self-test
-python -m pytest -q
-ruff check .
-python main.py
-# macOS
-sh packaging/mac.sh
+uv sync --locked
+uv run --locked python main.py --dev
 ```
+
+For tests and local Apple Silicon builds:
+
+```sh
+uv run --locked python main.py --self-test
+uv run --locked pytest -q
+uv run --locked ruff check atlas tests
+uv run --locked sh packaging/dev.sh
+```
+
+The app and development tools use `pyproject.toml` and `uv.lock`. The optional MinerU environment stays separate. Existing users can run `uv sync --locked` in the checkout. This removes extra packages from the project environment, so keep unrelated tools elsewhere. Bundled app users need no setup.
 
 - atlas/library.py copies a stable database and WAL snapshot into a temporary directory, runs SQLite checks there, ignores trashed attachments and groups by DOI or title. Only PDF files under storage are indexed. Supplement detection and primary-file selection are heuristic. Large libraries may need a change feed. The app never writes to Zotero.
 - atlas/extract.py handles PDFium, keyword tags, date hints and local reference matches. atlas/review.py defines the chat contract and Markdown renderer. atlas/decks.py renders native PowerPoint shapes and speaker notes.
@@ -80,7 +84,7 @@ A 401/403 indicates an authorization problem. A 404 can mean a wrong port or inc
 
 ## Development preview
 
-Run python main.py --dev or build with APP_NAME="PaperAtlas Dev" APP_ID=app.paperatlas.dev sh packaging/mac.sh. This development build uses a separate PaperAtlas Dev data directory. Keep its name unchanged. In Preferences choose DeepSeek, OpenAI, Custom / local, or Advanced for managed SSH and direct Tailscale. This replaces the old Strata sidebar entry. Changing providers clears the session key and turns off auto-send. More → Review prompt previews the exact user message and accepts extra global guidance. Map positions use elapsed days with mid-month and mid-year proxies for incomplete dates. Double-click a dot or use Preview for an embedded reading view of the saved slides. It renders PaperAtlas text, lines and images, not arbitrary PowerPoint themes or animations.
+Run `uv run --locked python main.py --dev` or build with `uv run --locked sh packaging/dev.sh`. This development build uses a separate PaperAtlas Dev data directory. Keep its name unchanged. In Preferences choose DeepSeek, OpenAI, Custom / local, or Advanced for managed SSH and direct Tailscale. This replaces the old Strata sidebar entry. Changing providers clears the session key and turns off auto-send. More → Review prompt previews the exact user message and accepts extra global guidance. Map positions use elapsed days with mid-month and mid-year proxies for incomplete dates. Double-click a dot or use Preview for an embedded reading view of the saved slides. It renders PaperAtlas text, lines and images, not arbitrary PowerPoint themes or animations.
 
 ## Sources and timeline metadata
 
