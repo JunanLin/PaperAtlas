@@ -49,7 +49,7 @@ def plan(parent, records):
     layout = QVBoxLayout(d)
     cfg = parent.cfg
     info = QLabel(
-        f"Send MinerU {cfg.get('miner_tier', 'basic')} Markdown to {cfg['model']} at {cfg['endpoint']}. Prior files are archived. API charges may apply."
+        f"Send MinerU {cfg.get('miner_tier', 'basic')} Markdown to {cfg['model']} at {cfg['endpoint']}. Only checked papers will be sent. Check a same-model review to run it again. Previous reviews are archived. API charges may apply."
     )
     info.setWordWrap(True)
     layout.addWidget(info)
@@ -59,7 +59,7 @@ def plan(parent, records):
     )
     layout.addWidget(search)
     table = QTableWidget(len(records), 3)
-    table.setHorizontalHeaderLabels(["Existing review", "Previous model", "Paper"])
+    table.setHorizontalHeaderLabels(["Review status", "Previous model", "Paper"])
     table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
     table.setColumnWidth(0, 160)
     table.setColumnWidth(1, 235)
@@ -100,9 +100,15 @@ def plan(parent, records):
     def update():
         ids = selected()
         summary.setText(
-            f"{len(ids)} of {len(records)} queued · {sum(states[i] != 'New' for i in ids)} replacements · {sum(table.isRowHidden(i) for i in ids)} hidden by filter"
+            f"Checked · {len(ids)} of {len(records)}     Replacing · {sum(states[i] != 'New' for i in ids)}"
+            + (
+                f"     Checked outside filter · {hidden}"
+                if (hidden := sum(table.isRowHidden(i) for i in ids))
+                else ""
+            )
         )
         run.setEnabled(bool(ids))
+        run.setText(f"Run reviews ({len(ids)})")
 
     def mark(flag):
         table.blockSignals(True)
@@ -119,7 +125,7 @@ def plan(parent, records):
     layout.addLayout(
         row(
             button("Check visible", lambda: mark(True)),
-            button("Clear visible", lambda: mark(False)),
+            button("Uncheck visible", lambda: mark(False)),
             None,
             button("Cancel", d.reject),
             run,

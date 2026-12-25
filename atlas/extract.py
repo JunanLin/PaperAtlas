@@ -107,16 +107,19 @@ def identifiers(p, body):
     return p
 
 
+def reference_start(raw):
+    headings = list(
+        re.finditer(r"\b(?:references|bibliography|literature cited)\b", raw, re.I)
+    )
+    if headings and len(raw) - headings[-1].end() > 500:
+        return headings[-1].end(), False
+    return len(raw) // 2, True
+
+
 def references(p, body, library):
     raw = " ".join(body)
-    sections = re.split(
-        r"\b(?:references|bibliography|literature cited)\b", raw, flags=re.IGNORECASE
-    )
-    refs = (
-        sections[-1]
-        if len(sections) > 1 and len(sections[-1]) > 500
-        else raw[len(raw) // 2 :]
-    )
+    start, _ = reference_start(raw)
+    refs = raw[start:]
     flat = norm(refs)
     compact = re.sub(r"\s", "", refs.lower())
     links = {}

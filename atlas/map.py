@@ -3,10 +3,12 @@ from datetime import date, timedelta
 from math import hypot, log1p
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QPainter, QPen
+from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
+from .citations import BOTH, IN, MODES, OUT, evidence, pdf_info, position, reason
 from .decks import short
+from .library import read
 
 
 def day(value):
@@ -22,11 +24,16 @@ def day(value):
 
 
 class Timeline(QWidget):
-    def __init__(self, select):
+    def __init__(self, select, home=None):
         super().__init__()
+        self.home = home
+        self.mode = 0
+        self.segments = []
+        self.details = {}
         self.external = {}
         self.select = select
         self.nodes = {}
+        self.fitted = True
         self.z = self.target = 1
         self.offset = QPointF()
         self.timer = QTimer(self)
@@ -35,16 +42,40 @@ class Timeline(QWidget):
         self.drag = None
         self.setMinimumHeight(300)
 
-    def draw(self, p, db):
+    def cache(self, p):
+        return (
+            self.home / "text" / (p["fingerprint"] + ".json")
+            if self.home and p.get("fingerprint")
+            else None
+        )
+
+    def draw(self, p, db, mode=0):
+        self.setToolTip("")
+        self.mode = mode
+        self.info = {
+            k: pdf_info(path) if (path := self.cache(v)) else (("", "Unknown"), False)
+            for k, v in db.items()
+        }
+        self.dates = {k: position(v, mode, self.info[k][0]) for k, v in db.items()}
+        self.segments = []
         self.active = p["id"] if p else ""
         self.db = db
         signature = sorted(
-            (k, v["first"], v["topics"][0], tuple(v["links"])) for k, v in db.items()
+            (
+                k,
+                mode,
+                self.dates[k],
+                v.get("fingerprint"),
+                v["topics"][0],
+                tuple(v["links"].items()),
+            )
+            for k, v in db.items()
         )
         if signature != getattr(self, "signature", None):
             self.signature = signature
             self.nodes = {}
-            dates = {k: day(v["first"]) for k, v in db.items()}
+            self.details.clear()
+            dates = {k: day(self.dates[k][0]) for k in db}
             known = [d for d in dates.values() if d]
             self.origin = min(known, default=date.today())
             span = (max(known, default=self.origin) - self.origin).days
@@ -72,6 +103,9 @@ class Timeline(QWidget):
                 self.ticks.append((16 + self.unknown, None))
             self.lanes = {}
             self.edges = [(k, j) for k, v in db.items() for j in v["links"] if j in db]
+            self.warnings = {
+                (a, b): reason(a, b, self.dates, self.info[a][1]) for a, b in self.edges
+            }
             counts = Counter(j for k, j in self.edges)
             y = 0
             for topic in sorted({v["topics"][0] for v in db.values()}):
@@ -99,7 +133,20 @@ class Timeline(QWidget):
             self.fit()
         self.update()
 
+    def resizeEvent(self, event):
+        if self.fitted:
+            self.fit()
+        elif self.active in self.nodes:
+            point = self.offset + self.nodes[self.active][0] * self.z
+            self.offset += QPointF(
+                max(16, min(self.width() - 16, point.x())) - point.x(),
+                max(42, min(self.height() - 16, point.y())) - point.y(),
+            )
+        super().resizeEvent(event)
+
     def fit(self):
+        self.timer.stop()
+        self.fitted = True
         if self.nodes:
             self.z = self.target = max(
                 0.005,
@@ -112,6 +159,7 @@ class Timeline(QWidget):
             self.update()
 
     def zoom(self, factor, point=None):
+        self.fitted = False
         self.anchor = point or QPointF(self.rect().center())
         self.target = min(12, max(0.005, self.target * factor))
         self.timer.start(16)
@@ -140,26 +188,72 @@ class Timeline(QWidget):
 
     def mouseMoveEvent(self, e):
         if self.drag is not None:
+            self.fitted = False
             self.offset += e.position() - self.drag
             self.drag = e.position()
             self.update()
         else:
             k = self.hit(e.position())
-            self.setToolTip(
-                (self.db[k]["first"] or "Undated")
-                + " · "
-                + self.db[k].get("date_source", "")
-                + " · "
-                + self.db[k]["title"]
-                + " · "
-                + (
-                    "OpenAlex " + str(self.external[self.db[k]["doi"].lower()])
-                    if self.db[k]["doi"].lower() in self.external
-                    else "Local " + str(self.nodes[k][1])
+            if k:
+                v = self.db[k]
+                doi = v["doi"].lower()
+                count = (
+                    f"{self.external[doi]} OpenAlex citations"
+                    if doi in self.external
+                    else f"{self.nodes[k][1]} incoming matches in view"
                 )
-                if k
-                else ""
-            )
+                lines = [v["title"], count]
+                for i, mode in enumerate(MODES):
+                    value, src = position(v, i, self.info[k][0])
+                    lines.append(f"{mode} · {value or 'Unknown'} ({src})")
+                self.setToolTip("\n".join(lines))
+            else:
+                pair = self.edge_at(e.position())
+                self.setToolTip(self.edge_text(*pair) if pair else "")
+
+    def edge_at(self, pt):
+        best = 5
+        pair = None
+        for a, b, x, y in self.segments:
+            delta = y - x
+            length = QPointF.dotProduct(delta, delta)
+            if not length:
+                continue
+            t = QPointF.dotProduct(pt - x, delta) / length
+            if 0 < t < 1:
+                diff = pt - x - delta * t
+                distance = hypot(diff.x(), diff.y())
+                if distance <= best:
+                    best = distance
+                    pair = (a, b)
+        return pair
+
+    def edge_text(self, a, b):
+        def describe(i, j):
+            source, target = self.db[i], self.db[j]
+            method = source["links"][j]
+            if (i, j) not in self.details:
+                path = self.cache(source)
+                self.details[i, j] = (
+                    evidence(read(path, []), target, method) if path else ""
+                )
+            stamp, label = self.info[i][0]
+            lines = [
+                short(source["title"], 75) + " → " + short(target["title"], 75),
+                " · ".join(filter(None, [method, self.details[i, j]])),
+                MODES[self.mode]
+                + " · "
+                + (self.dates[i][0] or "Unknown")
+                + " → "
+                + (self.dates[j][0] or "Unknown"),
+                f"Citing PDF · {label} {stamp}",
+                self.warnings[i, j],
+            ]
+            return "\n".join(filter(None, lines))
+
+        return describe(a, b) + (
+            "\n\n" + describe(b, a) if (b, a) in self.warnings else ""
+        )
 
     def mouseReleaseEvent(self, e):
         if self.drag is None:
@@ -170,12 +264,18 @@ class Timeline(QWidget):
             self.select(None if k == self.active else k)
 
     def hit(self, pt):
+        nearest = None
+        best = 8
         for k, (pos, _) in self.nodes.items():
             d = pt - (self.offset + pos * self.z)
-            if hypot(d.x(), d.y()) < 7 or (
+            distance = hypot(d.x(), d.y())
+            if distance < best:
+                best, nearest = distance, k
+            elif nearest is None and (
                 self.z > 0.36 and 0 < d.x() < 220 * self.z and abs(d.y()) < 22 * self.z
             ):
-                return k
+                nearest = k
+        return nearest
 
     def paintEvent(self, event):
         if not self.nodes:
@@ -217,25 +317,72 @@ class Timeline(QWidget):
             )
             g.setPen(QColor("#eeeae7"))
             g.drawLine(x, 26, x, self.height())
-        for focus in [False, True]:
-            for a, b in self.edges:
-                if (self.active in (a, b)) == focus:
-                    g.setPen(
-                        QPen(
-                            QColor("#db5916" if focus else "#15515860"),
-                            1.7 if focus else 0.7,
-                        )
+        g.setFont(QFont("Avenir Next", 10, 600))
+        for topic, y in self.lanes.items():
+            h = int(self.offset.y() + y * z)
+            if 218 * z < 19:
+                continue
+            g.fillRect(0, h, self.width(), 17, QColor("#eaf5f3f1"))
+            g.setPen(QColor("#99400a"))
+            g.drawText(9, h + 13, topic)
+        radii = {
+            k: (3 + log1p(self.external.get(v["doi"].lower(), self.nodes[k][1])) * 1.7)
+            * min(1, max(0.47, z))
+            + (4 if k == self.active else 0)
+            for k, v in self.db.items()
+        }
+        self.segments = []
+        neighbors = {}
+        for a, b in sorted(self.edges, key=lambda pair: self.active in pair):
+            mutual = (b, a) in self.warnings
+            if mutual and a > b:
+                continue
+            focus = self.active in (a, b)
+            color = QColor(
+                (BOTH if mutual else OUT if a == self.active else IN)
+                if focus
+                else "#26515860"
+            )
+            if focus:
+                neighbors[b if a == self.active else a] = color
+            pen = QPen(color, 1.8 if focus else 0.85)
+            if self.warnings[a, b] or (mutual and self.warnings[b, a]):
+                pen.setStyle(Qt.DashLine)
+            g.setPen(pen)
+            x, y = points[a], points[b]
+            self.segments.append((a, b, x, y))
+            g.drawLine(x, y)
+            length = hypot((y - x).x(), (y - x).y())
+            if length < radii[a] + radii[b] + (19 if mutual else 10):
+                continue
+            if not focus and z < 0.36:
+                continue
+            g.setPen(Qt.NoPen)
+            g.setBrush(color)
+            for i, j in [(a, b), (b, a)] if mutual else [(a, b)]:
+                u = (points[j] - points[i]) / length
+                side = QPointF(-u.y(), u.x())
+                margin = (
+                    max(radii[j] + 1, min(46, length * 0.23))
+                    if focus and length > 80
+                    else radii[j] + 1
+                )
+                tip = points[j] - u * margin
+                size = min(11, max(6, length * 0.09)) if focus else 6
+                base = tip - u * size
+                g.drawPolygon(
+                    QPolygonF(
+                        [tip, base + side * size * 0.48, base - side * size * 0.48]
                     )
-                    g.drawLine(points[a], points[b])
-        for k, pt in points.items():
+                )
+        for k in sorted(points, key=lambda key: (key == self.active, key in neighbors)):
+            pt = points[k]
             v = self.db[k]
             selected = k == self.active
-            r = (
-                3 + log1p(self.external.get(v["doi"].lower(), self.nodes[k][1])) * 1.7
-            ) * min(1, max(0.47, z))
+            r = radii[k]
             g.setPen(Qt.NoPen)
-            g.setBrush(QColor("#fc6417" if selected else "#96565a60"))
-            g.drawEllipse(pt, r + 4 if selected else r, r + 4 if selected else r)
+            g.setBrush(neighbors.get(k, QColor("#fc6417" if selected else "#96565a60")))
+            g.drawEllipse(pt, r, r)
             if z > 0.36:
                 g.setPen(QColor("#bb4000" if selected else "#353638"))
                 g.setFont(
@@ -246,20 +393,13 @@ class Timeline(QWidget):
                     )
                 )
                 g.drawText(
-                    QRectF(pt.x() + 11, pt.y() - 25 * z, 220 * z, 50 * z),
+                    QRectF(pt.x() + r + 5, pt.y() - 25 * z, 220 * z, 50 * z),
                     Qt.AlignVCenter | Qt.TextWordWrap,
                     short(v["title"], 50) if z > 0.91 else short(v["author"], 15),
                 )
-        g.setFont(QFont("Avenir Next", 10, 600))
-        for topic, y in self.lanes.items():
-            h = int(self.offset.y() + y * z)
-            if 218 * z < 19:
-                continue
-            g.fillRect(0, h, self.width(), 17, QColor("#eaf5f3f1"))
-            g.setPen(QColor("#99400a"))
-            g.drawText(9, h + 13, topic)
         g.fillRect(0, 0, self.width(), 26, QColor("#323235"))
         g.setPen(QColor("white"))
+        g.setFont(QFont("Avenir Next", 10, 600))
         for x, text in labels:
             g.drawText(max(3, x - 10), 18, text)
         g.end()

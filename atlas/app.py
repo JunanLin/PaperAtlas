@@ -10,6 +10,7 @@ from PySide6.QtCore import QLockFile, QStandardPaths, Qt, QThread, QTimer, QUrl,
 from PySide6.QtGui import QColor, QDesktopServices, QPalette
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QComboBox,
     QFileDialog,
     QHBoxLayout,
@@ -29,6 +30,7 @@ from PySide6.QtWidgets import (
 )
 
 from .batch import plan, previous, run_batch
+from .citations import BOTH, IN, MODES, OUT
 from .connect import configure as setup_strata
 from .decks import short, write_deck
 from .discovery import (
@@ -147,7 +149,7 @@ class Window(QMainWindow):
         self.title = label("Library", "title")
         self.title.setMinimumWidth(225)
         self.export = button("Export PowerPoint", self.combine, "primary")
-        self.clear = button("Clear selection", self.uncheck)
+        self.clear = button("Uncheck all", self.uncheck)
         self.review_action = button("Review selected", self.batch, "primary")
         self.cancel_batch = button("Stop after this paper", self.stop_batch)
         self.cancel_batch.hide()
@@ -182,7 +184,7 @@ class Window(QMainWindow):
         self.collection.setMaximumWidth(180)
         self.select_all = button("Select all", self.toggle_visible)
         self.select_all.setToolTip(
-            "Toggle all papers in the current filter. Hidden selections are preserved."
+            "Check or uncheck only the papers shown here. Uncheck all also clears hidden papers."
         )
         col.addLayout(
             row(self.select_all, self.search, self.topic, self.collection, self.sort)
@@ -227,20 +229,39 @@ class Window(QMainWindow):
         self.actions = [
             button("PDF", lambda: open_file(self.paper()["path"])),
             button("Slides", lambda: self.file("slides.pptx")),
-            button("Review", lambda: self.batch(True), "primary"),
+            button("Review paper", lambda: self.batch(True), "primary"),
             more,
         ]
         stack.addLayout(row(*self.actions))
         map_page, ml = panel()
         self.view.addWidget(map_page)
-        self.map = Timeline(self.pick_map)
-        self.preview_button = button("Preview", self.preview_slides, "primary")
-        ml.addLayout(
+        self.map_controls, controls_layout = panel(ml)
+        self.map = Timeline(self.pick_map, self.home)
+        self.timeline = QComboBox()
+        self.timeline.addItems(MODES)
+        self.timeline.setToolTip(
+            "First appearance uses the earliest known date or your override. PDF dates come from the first page. Journal dates use Crossref or Zotero journal articles and their PDF publication statements."
+        )
+        self.timeline.currentIndexChanged.connect(lambda _: self.render())
+        self.find_button = button("Find missing dates", self.find_dates)
+        self.find_button.setToolTip(
+            "Find first appearance dates for papers in this filter. PDF version dates come from the local file."
+        )
+        self.papers_toggle = button("Show list", self.toggle_list)
+        controls_layout.addLayout(
             row(
-                button("Papers", lambda: self.list.setHidden(not self.list.isHidden())),
-                self.preview_button,
+                label("Timeline"),
+                self.timeline,
+                None,
+                self.find_button,
                 button("OpenAlex counts", self.counts),
-                button("Find missing dates", self.find_dates),
+            )
+        )
+        self.preview_button = button("Preview slides", self.preview_slides, "primary")
+        controls_layout.addLayout(
+            row(
+                self.papers_toggle,
+                self.preview_button,
                 None,
                 button("−", lambda: self.map.zoom(0.7)),
                 button("+", lambda: self.map.zoom(1.45)),
@@ -249,12 +270,24 @@ class Window(QMainWindow):
         )
         self.map.external = read(self.home / "counts.json", {})
         self.map.preview = self.preview_slides
+        legend = label(
+            f'<b style="color:{OUT}">Cites →</b> &nbsp; <b style="color:{IN}">← Cited by</b> &nbsp; <b style="color:{BOTH}">↔ Both</b> &nbsp; Dashed · check evidence'
+        )
+        legend.setWordWrap(True)
+        legend.setToolTip(
+            "Arrows point to the cited paper. Hover over a line to see the evidence. Dashed lines flag uncertain chronology or a match outside a clear reference section."
+        )
+        controls_layout.addWidget(legend)
         self.map_hint = label("")
-        ml.addWidget(self.map_hint)
+        self.map_hint.setWordWrap(True)
+        controls_layout.addWidget(self.map_hint)
         self.map_stack = QStackedWidget()
         self.map_stack.addWidget(self.map)
         self.preview = Preview(self.render)
         self.map_stack.addWidget(self.preview)
+        self.map_stack.currentChanged.connect(
+            lambda i: self.map_controls.setVisible(i == 0)
+        )
         ml.addWidget(self.map_stack)
         daily, dl = panel()
         self.main.addWidget(daily)
@@ -297,6 +330,10 @@ class Window(QMainWindow):
             lambda progress: packet(p, folder, progress), lambda: open_file(folder)
         )
 
+    def toggle_list(self):
+        self.list.setHidden(not self.list.isHidden())
+        self.papers_toggle.setText("Show list" if self.list.isHidden() else "Hide list")
+
     def find_dates(self):
         if self.job:
             return self.busy()
@@ -315,28 +352,42 @@ class Window(QMainWindow):
             return QMessageBox.information(
                 self,
                 "Timeline dates",
-                "No eligible incomplete dates in this filter. Manual dates are preserved.",
+                "No missing dates to look up in this filter.",
             )
         missing = sum(not (doi_id(p) or p.get("arxiv")) for p in records)
         ask = QMessageBox(self)
         ask.setWindowTitle("Find missing dates")
+        count = len(records)
+        years = sum(len(p["first"]) == 4 for p in records)
         ask.setText(
-            f"{len(records)} incomplete dates, including {sum(len(p['first']) == 4 for p in records)} year-only. Look up public IDs via Crossref, OpenAlex, PubMed, arXiv and bioRxiv? The earliest day may be a preprint."
+            f"Look up first appearance dates for {count} {'paper' if count == 1 else 'papers'}?"
+            + (f"\nYear only · {years}" if years else "")
+        )
+        ask.setInformativeText(
+            "PaperAtlas checks public IDs with Crossref, OpenAlex, PubMed, arXiv and bioRxiv. Dates may come from preprints. Zotero stays unchanged."
         )
         ask.setStandardButtons(QMessageBox.Cancel)
-        ids = ask.addButton("IDs only", QMessageBox.AcceptRole)
-        ids.setEnabled(missing < len(records))
-        titles = None
+        run = ask.addButton("Find dates", QMessageBox.AcceptRole)
+        check = QCheckBox(f"Include titles for papers without IDs ({missing})")
         if missing:
+            ask.setCheckBox(check)
             ask.setInformativeText(
-                f"{missing} lack IDs. Include titles sends those titles to OpenAlex and checks author names locally."
+                ask.informativeText()
+                + " Check the box to search OpenAlex by title when an ID is missing."
             )
-            titles = ask.addButton("Include titles", QMessageBox.ActionRole)
+
+        def update():
+            n = len(records) - (0 if check.isChecked() else missing)
+            run.setEnabled(n > 0)
+            run.setText(f"Find dates ({n})")
+
+        check.toggled.connect(update)
+        update()
         ask.exec()
-        include = titles is not None and ask.clickedButton() == titles
+        if ask.clickedButton() != run:
+            return
+        include = check.isChecked()
         if not include:
-            if ask.clickedButton() != ids:
-                return
             records = [p for p in records if doi_id(p) or p.get("arxiv")]
 
         def task(progress):
@@ -347,7 +398,9 @@ class Window(QMainWindow):
                 save_date(self.home, updated)
                 found += len(updated["first"]) == 10
                 issues += bool(updated.get("date_errors"))
-            return f"Found {found} exact dates for {len(records)} papers · {issues} with incomplete service responses"
+            return f"Exact dates found · {found} of {len(records)}" + (
+                f" · Incomplete lookups · {issues}" if issues else ""
+            )
 
         self.run(task, self.refresh)
 
@@ -358,7 +411,7 @@ class Window(QMainWindow):
             QMessageBox.question(
                 self,
                 "OpenAlex",
-                "Send filtered DOIs to OpenAlex? Unmatched dots retain local counts. Hover for sources.",
+                "Send DOIs in this filter to OpenAlex? This updates dot sizes only. Hover over a dot to see which count it uses.",
             )
             != QMessageBox.Yes
         ):
@@ -393,7 +446,6 @@ class Window(QMainWindow):
         else:
             self.map_selection = True
             self.list.setCurrentRow(self.visible_ids.index(k))
-            self.render()
 
     def navigate(self, i):
         if self.view.indexOf(self.detail) < 0:
@@ -402,6 +454,7 @@ class Window(QMainWindow):
         self.map_selection = False
         self.on_map = i == 1
         self.list.setHidden(i == 1)
+        self.papers_toggle.setText("Show list")
         self.select_all.setVisible(i == 0)
         if i == 1:
             QTimer.singleShot(30, self.map.fit)
@@ -656,7 +709,6 @@ class Window(QMainWindow):
         )
         if not records or (self.on_map and not self.map_selection):
             self.select(None)
-        self.count.setText(f"{len(records)} of {len(self.db)} papers")
         self.show_count()
 
     def select(self, item, *args):
@@ -672,6 +724,11 @@ class Window(QMainWindow):
         deck = self.deck_path(p)
         self.actions[1].setEnabled(bool(deck))
         self.preview_button.setEnabled(bool(deck))
+        self.preview_button.setToolTip(
+            "Open slides in the map"
+            if deck
+            else "Select a paper with a saved review to preview slides."
+        )
         self.summary_action.setEnabled(bool(p and reviewed(p)))
         self.export.setEnabled(bool(self.checked or deck))
         if self.on_map:
@@ -682,22 +739,26 @@ class Window(QMainWindow):
             else:
                 self.detail.hide()
             self.map_stack.setCurrentIndex(0)
-            self.map_hint.setText(
-                (p["first"] or "Undated") + "  ·  " + short(p["title"], 65)
-                if p
-                else "No matching papers"
-            )
-            self.map_hint.setToolTip(
-                "Incomplete dates use the middle of their month or year. Double-click a dot to preview."
-            )
             self.map.draw(
                 p if self.map_selection else None,
                 {k: self.db[k] for k in self.visible_ids},
+                self.timeline.currentIndex(),
             )
-            if not self.map_selection:
-                self.map_hint.setText(
-                    "Select a paper · click again or click empty space to clear"
-                )
+            unknown = sum(not value for value, _ in self.map.dates.values())
+            if p:
+                value, src = self.map.dates[p["id"]]
+                hint = f"{value or 'Unknown'} · {src} · {short(p['title'], 46)}"
+            elif self.visible_ids:
+                hint = "Select a dot to highlight its citations. Hover over a line for evidence."
+            else:
+                hint = "No papers match these filters."
+            if unknown:
+                hint += f"  ·  {unknown} undated"
+            self.map_hint.setText(hint)
+            self.find_button.setVisible(self.timeline.currentIndex() == 0)
+            self.map_hint.setToolTip(
+                "Year-only dates use July 1. Month-only dates use the 15th. Unknown dates appear on the right."
+            )
         if not p:
             return self.doc.display(
                 "No matching papers. Try changing the filters or choosing a source folder in Preferences."
@@ -705,8 +766,8 @@ class Window(QMainWindow):
         refs = [k for k in self.db if k in p["links"] or p["id"] in self.db[k]["links"]]
         h = f"""<span style="color:#ba4908"><b>{esc("  /  ".join(p["topics"]))}</b></span>
         <h2 style="font-size:22px">{esc(p["title"])}</h2>
-        <p>{esc(p["author"])} · {esc(p["first"])} ({esc(p["date_source"])})<br>
-        {esc(previous(p))} · {len(refs)} citation matches</p>"""
+        <p>{esc(p["author"])} · First appearance · {esc(p["first"] or "Unknown")} ({esc(p["date_source"])})<br>
+        {esc(previous(p))} · {len(refs)} {"citation match" if len(refs) == 1 else "citation matches"}</p>"""
         links = []
         if url := paper_url(p):
             links.append(f'<a href="{esc(url)}">Open original paper ↗</a>')
@@ -726,10 +787,23 @@ class Window(QMainWindow):
         if links:
             h += "<p>" + " · ".join(links) + "</p>"
         h += "<h3>Abstract</h3>" + esc(p["abstract"] or "No abstract available.")
+
+        def citation(k):
+            outgoing = k in p["links"]
+            incoming = p["id"] in self.db[k]["links"]
+            direction, color = (
+                ("Both", BOTH)
+                if outgoing and incoming
+                else ("Cites", OUT)
+                if outgoing
+                else ("Cited by", IN)
+            )
+            return f'<p><b style="color:{color}">{direction}</b> · <a href="{esc(k)}">{esc(self.db[k]["title"])}</a></p>'
+
         self.doc.display(
             h,
             deck,
-            [f'<p><a href="{esc(k)}">{esc(self.db[k]["title"])}</a></p>' for k in refs],
+            [citation(k) for k in refs],
         )
 
     def deck_path(self, p):
@@ -809,10 +883,10 @@ class Window(QMainWindow):
     def batch(self, single=False):
         if self.job:
             return self.busy()
-        if not self.require_miner():
-            return
         if not self.cfg.get("model"):
             return self.configure()
+        if not self.require_miner():
+            return
         ids = {self.active} if single else set(self.checked)
         papers = sorted(
             (self.db[k] for k in ids if k in self.db),
@@ -855,15 +929,20 @@ class Window(QMainWindow):
         ids = set(getattr(self, "visible_ids", []))
         self.select_all.setEnabled(bool(ids))
         self.select_all.setText(
-            "Deselect all" if ids and ids <= self.checked else "Select all"
+            "Uncheck visible" if ids and ids <= self.checked else "Check visible"
         )
         self.export.setEnabled(bool(self.checked or self.deck_path(self.paper())))
         self.review_action.setVisible(
             bool(self.checked) and self.main.currentIndex() == 0
         )
-        self.review_action.setText(f"Review selected ({len(self.checked)})")
+        self.review_action.setText(f"Review checked ({len(self.checked)})")
+        hidden = len(self.checked - ids)
+        self.count.setText(
+            f"{len(ids)} of {len(self.db)} papers"
+            + (f"\n{hidden} checked outside filter" if hidden else "")
+        )
         self.export.setText(
-            f"Export {len(self.checked)} papers"
+            f"Export checked ({len(self.checked)})"
             if self.checked
             else "Export PowerPoint"
         )
@@ -886,7 +965,7 @@ class Window(QMainWindow):
             QMessageBox.information(
                 self,
                 "Reviews needed",
-                f"{missing} selected papers have no review. Review them or deselect them before exporting.",
+                f"Missing reviews · {missing}. Review these papers or uncheck them before exporting.",
             )
             return
         if not papers:
@@ -913,36 +992,31 @@ class Window(QMainWindow):
             self.preview.load(self.home / "papers" / self.active / "slides.pptx")
             self.map_stack.setCurrentIndex(1)
         except Exception as e:
+            self.render()
             QMessageBox.warning(self, "Cannot load presentation", str(e))
 
     def dates(self):
         if self.job:
             return self.busy()
         p = self.paper()
+        choices = ["Enter date manually"]
+        if p.get("manual_date"):
+            choices.append("Remove manual override")
+        elif doi_id(p) or p.get("arxiv"):
+            choices.append("Look up identifiers online")
+        elif p.get("title") and p.get("author"):
+            choices.append("Look up by sending title to OpenAlex")
         choice, ok = QInputDialog.getItem(
             self,
-            "Timeline date",
+            "First appearance date",
             f"Current date: {p['first'] or 'Unknown'} · {p['date_source']}",
-            [
-                "Enter date manually",
-                "Look up identifiers online"
-                if doi_id(p) or p.get("arxiv")
-                else "Look up by sending title to OpenAlex",
-                "Remove manual override",
-            ],
+            choices,
             0,
             False,
         )
         if not ok:
             return
         if choice.startswith("Look"):
-            if p.get("manual_date"):
-                QMessageBox.information(
-                    self,
-                    "Manual date",
-                    "Remove the manual override before looking up a date.",
-                )
-                return
             return self.change("date")
         value = ""
         if choice.startswith("Enter"):

@@ -63,10 +63,16 @@ def metadata(root):
             if db.execute("pragma quick_check").fetchone()[0] != "ok":
                 raise ValueError("Snapshot incomplete")
             rows = {}
-            for key, pid, parent, deleted in db.execute("""select a.key,p.itemID,p.key,
+            for (
+                key,
+                pid,
+                parent,
+                journal,
+                deleted,
+            ) in db.execute("""select a.key,p.itemID,p.key, t.typeName='journalArticle',
             exists(select 1 from deletedItems where itemID in (a.itemID,p.itemID))
             from itemAttachments x join items a on a.itemID=x.itemID
-            left join items p on x.parentItemID=p.itemID where x.contentType='application/pdf'"""):
+            left join items p on x.parentItemID=p.itemID left join itemTypes t on t.itemTypeID=p.itemTypeID where x.contentType='application/pdf'"""):
                 if deleted:
                     rows[key] = None
                     continue
@@ -96,6 +102,7 @@ def metadata(root):
                     key=parent or key,
                     author=names[0] if names else "",
                     collections=groups,
+                    _journal=bool(journal),
                 )
             return rows
         finally:
@@ -125,6 +132,9 @@ def inventory(root):
             files,
             key=lambda item: (item[0].name.count("_") >= 2, item[0].stat().st_size),
         )
+        # Keep the display-only type out of the existing PDF and review cache key.
+        m = m.copy()
+        journal = m.pop("_journal", False)
         title = re.sub("<[^>]*>", "", m.get("title", "")) or f.stem.replace("_", " ")
         year = re.search(r"(?:19|20)\d{2}", m.get("date", "") or f.name)
         yield dict(
@@ -145,4 +155,5 @@ def inventory(root):
                 str((m, signature([f]), str(f))).encode()
             ).hexdigest(),
             attachments=len(files),
+            is_journal=journal,
         )

@@ -27,6 +27,7 @@ def scan(home, cfg, progress=print, key=""):
     incoming = list(inventory(Path(cfg["root"])))
     catalog = {}
     changed = set()
+    type_updates = 0
     errors = []
     for n, p in enumerate(incoming):
         k = p["id"]
@@ -42,10 +43,15 @@ def scan(home, cfg, progress=print, key=""):
                 )
             )
         ):
+            if old.get("is_journal", False) != p.get("is_journal", False):
+                old["is_journal"] = p["is_journal"]
+                store(home / "papers" / k / "paper.json", old)
+                type_updates += 1
             catalog[k] = old
             continue
         if old.get("fingerprint") == p["fingerprint"]:
             old["collections"] = p["collections"]
+            old["is_journal"] = p.get("is_journal", False)
             catalog[k] = old
             changed.add(k)
             continue
@@ -92,6 +98,6 @@ def scan(home, cfg, progress=print, key=""):
         store(home / "active.json", ids)
     if errors:
         store(home / "last-errors.txt", "\n".join(errors))
-    return f"{len(ids)} papers  ·  {len(changed)} updated" + (
+    return f"{len(ids)} papers  ·  {len(changed) + type_updates} updated" + (
         f"  ·  {len(errors)} warnings in last-errors.txt" if errors else ""
     )

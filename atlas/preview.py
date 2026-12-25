@@ -201,7 +201,7 @@ class PaperView(QScrollArea):
                     )
             else:
                 text(
-                    '<p style="color:#ba4908"><b>Run the LLM review to get a slide summary.</b></p>'
+                    '<p style="color:#ba4908"><b>Choose Review paper to generate slides.</b></p>'
                 )
             toggle = button("", lambda: None)
             toggle.setCheckable(True)
@@ -211,7 +211,7 @@ class PaperView(QScrollArea):
             def expand(on):
                 links.setVisible(on)
                 toggle.setText(
-                    ("▾" if on else "▸") + f" Citation Matches ({len(refs)})"
+                    ("▾" if on else "▸") + f" Library citation matches ({len(refs)})"
                 )
 
             toggle.toggled.connect(expand)
