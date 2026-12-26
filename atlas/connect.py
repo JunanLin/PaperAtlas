@@ -8,10 +8,12 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QSpinBox,
 )
 
+from .credentials import load_key, save_key
 from .transport import address, request, tunnel
 
 
@@ -52,7 +54,11 @@ def configure(parent, worker):
     token.setEchoMode(QLineEdit.Password)
     if old.get("route"):
         token.setText(parent.token)
-    form.addRow("API key · session only", token)
+    form.addRow("API key", token)
+    remember = QCheckBox("Save key locally for this connection (unencrypted)")
+    remember.setChecked(bool(old.get("route") and load_key(parent.home, old)))
+    remember.setToolTip("Uncheck and save to delete the saved copy.")
+    form.addRow(remember)
     test = QPushButton("Test and list models")
     form.addRow(test)
     model = QComboBox()
@@ -68,7 +74,12 @@ def configure(parent, worker):
     verified = [None]
 
     def changed(*args):
-        token.clear()
+        try:
+            saved = load_key(parent.home, config()) if mode.currentIndex() != 2 else ""
+        except ValueError:
+            saved = ""
+        token.setText(saved)
+        remember.setChecked(bool(saved))
         verified[0] = None
         result.clear()
 
@@ -76,7 +87,7 @@ def configure(parent, worker):
         i = mode.currentIndex()
         for w in (user, ssh, bind):
             w.setEnabled(i == 0)
-        for w in (host, api, token, test, model):
+        for w in (host, api, token, remember, test, model):
             w.setEnabled(i != 2)
         note.setText(
             [
@@ -110,6 +121,9 @@ def configure(parent, worker):
         )
         cfg["endpoint"] = address(cfg)
         return cfg
+
+    if not old.get("route"):
+        changed()
 
     def probe():
         try:
@@ -161,6 +175,14 @@ def configure(parent, worker):
         if mode.currentIndex() != 2 and not verified[0]:
             result.setText("Test this connection before saving.")
             return
+        if mode.currentIndex() != 2:
+            try:
+                save_key(
+                    parent.home, config(), token.text() if remember.isChecked() else ""
+                )
+            except OSError as exc:
+                QMessageBox.warning(dlg, "Cannot update saved key", str(exc))
+                return
         dlg.accept()
 
     test.clicked.connect(probe)

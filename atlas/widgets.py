@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .credentials import load_key, save_key
 from .decks import STYLES
 
 CSS = """
@@ -154,7 +155,13 @@ def settings(parent):
     f.addRow("Provider", providers)
     line("endpoint", "Base URL")
     line("model", "Model name")
-    line("token", "API key · session only")
+    line("token", "API key")
+    remember = QCheckBox("Save key locally for this connection (unencrypted)")
+    remember.setToolTip(
+        "Stored in a user-only file in this app profile. Uncheck and save to delete the saved copy."
+    )
+    f.addRow(remember)
+    remember.setChecked(bool(load_key(parent.home, cfg)))
     edits["endpoint"].setReadOnly(initial != 2)
 
     def choose_provider(i):
@@ -162,8 +169,7 @@ def settings(parent):
         url, name = presets[providers.currentText()]
         edits["endpoint"].setText(url)
         edits["model"].setText(name)
-        edits["token"].clear()
-        auto.setChecked(False)
+        switch_key()
         if i == advanced:
             d.done(42)
 
@@ -172,7 +178,18 @@ def settings(parent):
         f.addRow(button("Manage advanced connection", lambda: d.done(42)))
     edits["token"].setEchoMode(QLineEdit.Password)
     edits["token"].setText(parent.token)
-    edits["endpoint"].textChanged.connect(edits["token"].clear)
+
+    def switch_key():
+        auto.setChecked(False)
+        saved = (
+            load_key(parent.home, dict(endpoint=edits["endpoint"].text()))
+            if providers.currentIndex() != advanced
+            else ""
+        )
+        edits["token"].setText(saved)
+        remember.setChecked(bool(saved))
+
+    edits["endpoint"].textChanged.connect(switch_key)
     auto = QCheckBox("Auto-send new paper text this session, including bulk imports")
     auto.setChecked(cfg["auto"])
 
@@ -250,8 +267,8 @@ def settings(parent):
     if result:
         if providers.currentIndex() != advanced:
             cfg["route"] = ""
-        token = edits.pop("token").text()
-        cfg.update({k: e.text().strip() for k, e in edits.items()})
+        token = edits["token"].text().strip()
+        cfg.update({k: e.text().strip() for k, e in edits.items() if k != "token"})
         if not cfg["root"] or not Path(cfg["root"]).is_dir():
             QMessageBox.warning(
                 parent, "Source unavailable", "Select an existing folder."
@@ -279,5 +296,10 @@ def settings(parent):
             except Exception as exc:
                 QMessageBox.warning(parent, "Invalid template", str(exc))
                 return
+        try:
+            save_key(parent.home, cfg, token if remember.isChecked() else "")
+        except OSError as exc:
+            QMessageBox.warning(parent, "Cannot update saved key", str(exc))
+            return
         parent.token = token
         return cfg

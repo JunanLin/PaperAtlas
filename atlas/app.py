@@ -32,8 +32,11 @@ from PySide6.QtWidgets import (
 from .batch import plan, previous, run_batch
 from .citations import BOTH, IN, MODES, OUT
 from .connect import configure as setup_strata
+from .credentials import load_key
 from .decks import short, write_deck
 from .discovery import (
+    DigestSchedule,
+    FeedUnavailable,
     bio_url,
     date_summary,
     digest,
@@ -104,14 +107,14 @@ class Window(QMainWindow):
                 if exe.is_file():
                     self.cfg["MinerU"] = str(exe)
                     break
-        self.token = ""
+        self.token = load_key(home, self.cfg)
         # Unattended transfers require session-level opt-in.
         self.cfg["auto"] = False
         self.db = {}
         self.checked = set()
         self.job = None
         self.active = read(home / "selection.json", "")
-        self.last_attempt = ""
+        self.digest_schedule = DigestSchedule()
         self.setWindowTitle(QApplication.applicationName())
         self.resize(1330, 850)
         self.setMinimumSize(1080, 675)
@@ -323,6 +326,10 @@ class Window(QMainWindow):
             )
             controls.extend([label(name), spin])
         dl.addLayout(row(*controls, button("Edit interests", self.configure)))
+        self.feed_notice = label("")
+        self.feed_notice.setWordWrap(True)
+        self.feed_notice.hide()
+        dl.addWidget(self.feed_notice)
         self.feed = QTextBrowser()
         self.feed.document().setDocumentMargin(20)
         self.feed.setOpenLinks(False)
@@ -535,7 +542,7 @@ class Window(QMainWindow):
             def connect(progress):
                 tunnel.start(self.cfg)
                 return (
-                    "SSH connected · use Preferences to enter your session key"
+                    "SSH connected · enter an API key in Preferences if required"
                     if not self.token
                     else "SSH connected"
                 )
@@ -651,13 +658,10 @@ class Window(QMainWindow):
             read(self.home / "active.json", [])
         ) != set(self.db):
             self.refresh()
-        today = str(dt.date.today())
-        if (
-            self.cfg["daily"]
-            and self.last_attempt != today
-            and read(self.home / "digest.json", {}).get("date") != today
+        if self.cfg["daily"] and self.digest_schedule.due(
+            dt.datetime.now(), read(self.home / "digest.json", {})
         ):
-            self.fetch()
+            self.fetch(automatic=True)
 
     def refresh(self):
         self.db = {p["id"]: p for p in load(self.home)}
@@ -1132,15 +1136,46 @@ class Window(QMainWindow):
 
         self.run(process, self.refresh)
 
-    def fetch(self):
-        self.last_attempt = str(dt.date.today())
+    def fetch(self, automatic=False):
+        if self.job:
+            return self.busy()
+        outcome = {}
 
         def process(progress):
-            data = digest(self.db.values(), self.cfg, progress)
+            try:
+                data = digest(self.db.values(), self.cfg, progress)
+            except FeedUnavailable as exc:
+                outcome["retry"] = True
+                return str(exc)
             save_digest(self.home, data)
+            outcome.update(saved=True, retry=data.get("retry", False))
             return f"Ranked {data['total']} entries locally"
 
-        self.run(process, lambda: self.load_history(latest=True))
+        def done():
+            self.digest_schedule.record(dt.datetime.now(), outcome["retry"])
+            if outcome.get("saved"):
+                if not automatic or self.history.currentData() in (None, "digest.json"):
+                    self.expanded.clear()
+                self.load_history(latest=not automatic)
+            message = ""
+            if outcome["retry"]:
+                message = (
+                    "Some feeds were unavailable."
+                    if outcome.get("saved")
+                    else self.status.text()
+                )
+                if self.cfg["daily"]:
+                    message += self.digest_schedule.retry_at.strftime(
+                        " Retrying around %H:%M."
+                    )
+                else:
+                    message += " Try Fetch new papers again later."
+                self.status.setText(message)
+                self.status.setToolTip(message)
+            self.feed_notice.setText(message)
+            self.feed_notice.setVisible(bool(message))
+
+        self.run(process, done)
 
     def feed_link(self, url):
         if url.scheme() == "https":

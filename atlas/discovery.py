@@ -344,10 +344,49 @@ def rank(items, library, cfg):
     return output[: cfg.get("capMaximum", 12)]
 
 
+class FeedUnavailable(Exception):
+    """No usable papers. Leave the saved digest alone."""
+
+
+def feed_error(error):
+    if isinstance(error, requests.Timeout):
+        return "request timed out"
+    if isinstance(error, requests.ConnectionError):
+        if "Failed to resolve" in str(error) or "NameResolutionError" in str(error):
+            return "DNS lookup failed"
+        return "connection failed"
+    if isinstance(error, requests.HTTPError) and error.response is not None:
+        return f"HTTP {error.response.status_code}"
+    return "no readable entries"
+
+
+class DigestSchedule:
+    def __init__(self):
+        self.day = None
+        self.attempts = 0
+        self.retry_at = None
+
+    def due(self, now, saved):
+        if self.day == now.date() and self.retry_at:
+            return now >= self.retry_at
+        return saved.get("date") != now.date().isoformat() or bool(saved.get("retry"))
+
+    def record(self, now, incomplete):
+        if not incomplete or self.day != now.date():
+            self.attempts = 0
+        self.day = now.date()
+        self.retry_at = None
+        if incomplete:
+            minutes = (2, 5, 15, 60)[min(self.attempts, 3)]
+            self.attempts += 1
+            self.retry_at = now + dt.timedelta(minutes=minutes)
+
+
 def digest(library, cfg, progress):
     today = dt.date.today()
     items = []
     errors = []
+    retry = False
     for cat in ("quant-ph", "cs.LG", "cs.AI", "q-bio.BM"):
         progress("Reading arXiv · " + cat)
         try:
@@ -366,7 +405,8 @@ def digest(library, cfg, progress):
                     )
                 )
         except Exception as e:
-            errors.append(f"{cat}: {e}")
+            retry = retry or isinstance(e, requests.RequestException)
+            errors.append(f"{cat}: {feed_error(e)}")
     try:
         yesterday = today - dt.timedelta(days=1)
         for start in range(0, 1500, 30):
@@ -394,12 +434,22 @@ def digest(library, cfg, progress):
                 break
             time.sleep(0.35)
     except Exception as e:
-        errors.append(f"Partial coverage. bioRxiv stopped at record {start}. {e}")
+        retry = retry or isinstance(e, requests.RequestException)
+        errors.append(f"bioRxiv stopped at record {start}: {feed_error(e)}")
     if not items:
-        raise ValueError("No feed entries. " + " ".join(errors))
+        if retry:
+            reason = (
+                "DNS lookup failed"
+                if any("DNS lookup failed" in e for e in errors)
+                else "Feed request failed"
+            )
+            raise FeedUnavailable(reason + ". Check your connection or VPN.")
+        raise FeedUnavailable("No readable feed entries were available.")
+
     return dict(
         date=str(today),
         items=rank(items, library, cfg),
+        retry=retry,
         errors=errors,
         total=len(items),
     )
