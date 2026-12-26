@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 preview · Unreleased
+## 0.1.0 preview · 2026-12-26
 
 The first versioned source preview targets macOS 14 and later on Apple Silicon.
 

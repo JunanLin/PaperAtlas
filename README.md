@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="CHANGELOG.md"><img alt="Version 0.1.0 preview" src="https://img.shields.io/badge/version-0.1.0_preview-10695f"></a>
+  <a href="https://github.com/JunanLin/PaperAtlas/releases/tag/v0.1.0"><img alt="Version 0.1.0 preview" src="https://img.shields.io/badge/version-0.1.0_preview-10695f"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-103344"></a>
   <a href="https://github.com/JunanLin/PaperAtlas/actions/workflows/tests.yml"><img alt="macOS tests" src="https://github.com/JunanLin/PaperAtlas/actions/workflows/tests.yml/badge.svg?branch=main"></a>
 </p>
@@ -30,7 +30,7 @@ PaperAtlas is a desktop app for following a research question across papers. Sta
 **macOS 14+ on Apple Silicon** · Windows and Linux support is planned. The current preview runs from source.
 
 1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) once. If you use Homebrew, run `brew install uv`.
-2. [Download the source ZIP](https://github.com/JunanLin/PaperAtlas/archive/refs/heads/main.zip), unzip it and open Terminal in the extracted folder.
+2. [Download the source ZIP](https://github.com/JunanLin/PaperAtlas/archive/refs/tags/v0.1.0.zip), unzip it and open Terminal in the extracted folder.
 3. Run this command to install dependencies and launch PaperAtlas.
 
 ```sh
