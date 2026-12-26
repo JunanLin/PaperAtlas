@@ -1,9 +1,11 @@
 import sys
 
-from atlas.app import main
+from atlas import __version__
 
 if __name__ == "__main__":
-    if "--network-test" in sys.argv:
+    if "--version" in sys.argv:
+        print(f"PaperAtlas {__version__}")
+    elif "--network-test" in sys.argv:
         import traceback
 
         import requests
@@ -22,4 +24,6 @@ if __name__ == "__main__":
             except Exception:
                 traceback.print_exc()
     else:
+        from atlas.app import main
+
         main()

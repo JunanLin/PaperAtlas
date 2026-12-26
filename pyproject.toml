@@ -1,6 +1,9 @@
 [project]
 name = "paperatlas"
 version = "0.1.0"
+description = "Explore citations and create editable research reviews from Zotero and local PDFs."
+license = "MIT"
+readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "feedparser==6.0.14",

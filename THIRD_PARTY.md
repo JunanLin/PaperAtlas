@@ -1,6 +1,6 @@
 # Third-party software
 
-The MIT license covers PaperAtlas source. Dependencies and downloaded models retain their own terms. The private repository distributes source only.
+The MIT license covers PaperAtlas source. Dependencies and downloaded models retain their own terms. This repository distributes source. The local build scripts produce a macOS development bundle.
 
 - [Qt for Python](https://doc.qt.io/qtforpython-6/licenses.html) and Shiboken use LGPLv3 or GPL options. The development bundle loads separate Qt libraries.
 - [PDFium and pypdfium2](https://github.com/pypdfium2-team/pypdfium2) include BSD, Apache and component notices. [pdfplumber](https://github.com/jsvine/pdfplumber) and [python-pptx](https://github.com/scanny/python-pptx) use MIT. Requests uses Apache 2.0 and feedparser uses BSD.

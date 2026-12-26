@@ -9,8 +9,24 @@ Keep one Git checkout per developer, such as `~/Repositories/PaperAtlas`. Use Py
 3. For prompt changes, use an authorized paper outside Git. Compare the untouched output to a previously checked reference. Verify task coverage, scope, baselines, units, uncertainty, page quotations, cropped images and rendered text. Never use a personal API key in CI.
 4. Build only for testing or distribution. Run `uv run --locked sh packaging/dev.sh`. It replaces the local development app and archive in dist. Do not copy builds into dated conversation directories.
 
-## When GitHub collaboration begins
+## Architecture
 
-Before publishing, audit history for private data and licenses, select a license and add dependency notices. Protect main, require reviewed pull requests and passing CI, and use issue-linked branches. CI should run the local checks on macOS with a temporary profile, mocked provider and no credentials. Include a migration test when changing saved settings, caches or review schemas.
+- atlas/library.py copies a stable database and WAL snapshot into a temporary directory, runs SQLite checks there, ignores trashed attachments and groups by DOI or title. Only PDF files under storage are indexed. Supplement detection and primary-file selection are heuristic. Large libraries may need a change feed. The app never writes to Zotero.
+- atlas/extract.py handles PDFium, keyword tags, date hints and local reference matches. atlas/review.py defines the chat contract and Markdown renderer. atlas/decks.py renders native PowerPoint shapes and speaker notes.
+- atlas/index.py serializes processing and caches by metadata, path, modification time and size. Changed records may need a fresh review. Previous edited reviews are archived. The local JSON index is intended for one desktop user. Do not run multiple writers.
+- atlas/discovery.py handles opt-in network requests. atlas/app.py and widgets.py implement the PySide6 UI and worker dispatch.
+- Run tests with temporary fixtures. Never commit the local data directory, PDFs, tokens or generated decks. Check dependency licenses, OS signing and update strategy before redistribution.
 
-Tag releases as vMAJOR.MINOR.PATCH. Build from a clean tagged checkout. Publish the signed, notarized app archive, checksums, compatibility notes and changelog on GitHub Releases. Keep historical releases there. Keep one current local build. The current ad hoc dev build is for local testing only.
+## Versioning
+
+The preview baseline is 0.1.0. Set the application version in `pyproject.toml` and refresh `uv.lock` with `uv lock`. For each release, update the README badge and [changelog](CHANGELOG.md). Check the source and packaged versions with `python main.py --version` and `"dist/PaperAtlas Dev.app/Contents/MacOS/PaperAtlas Dev" --version` in the project environment.
+
+Use patch increments for fixes and minor increments for features during 0.x. Document breaking changes and data migrations before tagging a release as `vMAJOR.MINOR.PATCH`. Reserve 1.0 for a stable workflow and data format.
+
+## Building and distributing
+
+The app and development tools use `pyproject.toml` and `uv.lock`. The optional MinerU environment stays separate. Existing users can run `uv sync --locked` in the checkout. This removes extra packages from the project environment, so keep unrelated tools elsewhere. Bundled app users need no setup.
+
+Use `uv run --locked sh packaging/mac.sh` for the regular profile or `uv run --locked sh packaging/dev.sh` for the isolated development profile. Both use the [vector logo](docs/assets/logo.svg). Run `uv run --locked python packaging/icon.py` on macOS to regenerate the README cover and application icon after editing the logo.
+
+These builds are ad hoc signed for local testing. Before publishing binaries, check [third-party notices](THIRD_PARTY.md), sign and notarize the app, and provide checksums, compatibility notes and release notes.

@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from . import __version__
 from .batch import plan, previous, run_batch
 from .citations import BOTH, IN, MODES, OUT
 from .connect import configure as setup_strata
@@ -115,7 +116,9 @@ class Window(QMainWindow):
         self.job = None
         self.active = read(home / "selection.json", "")
         self.digest_schedule = DigestSchedule()
-        self.setWindowTitle(QApplication.applicationName())
+        self.setWindowTitle(
+            f"{QApplication.applicationName()}  ·  {__version__} preview"
+        )
         self.resize(1330, 850)
         self.setMinimumSize(1080, 675)
         base = QWidget()
@@ -1251,6 +1254,7 @@ def main():
         if "PaperAtlas Dev" in sys.executable or "--dev" in sys.argv
         else "PaperAtlas"
     )
+    app.setApplicationVersion(__version__)
     app.setStyle("Fusion")
     pal = app.palette()
     pal.setColor(QPalette.Base, QColor("white"))

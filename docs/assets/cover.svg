@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 270" width="1200" height="270">
+  <title>PaperAtlas</title>
+  <rect width="1200" height="270" rx="22" fill="#103344"/>
+  <g stroke="#29606a" stroke-width="1" fill="none">
+    <path transform="translate(0 0)" d="M630 325 C655 155 870 260 808 95 S910 -58 960 -122"/>
+    <path transform="translate(13 2)" d="M630 325 C655 155 870 260 808 95 S910 -58 960 -122"/>
+    <path transform="translate(26 4)" d="M630 325 C655 155 870 260 808 95 S910 -58 960 -122"/>
+    <path transform="translate(39 6)" d="M630 325 C655 155 870 260 808 95 S910 -58 960 -122"/>
+    <path transform="translate(52 8)" d="M630 325 C655 155 870 260 808 95 S910 -58 960 -122"/>
+    <path transform="translate(65 10)" d="M630 325 C655 155 870 260 808 95 S910 -58 960 -122"/>
+    <path transform="translate(78 12)" d="M630 325 C655 155 870 260 808 95 S910 -58 960 -122"/>
+    <path transform="translate(91 14)" d="M630 325 C655 155 870 260 808 95 S910 -58 960 -122"/>
+    <path transform="translate(104 16)" d="M630 325 C655 155 870 260 808 95 S910 -58 960 -122"/>
+    <path transform="translate(117 18)" d="M630 325 C655 155 870 260 808 95 S910 -58 960 -122"/>
+    <path transform="translate(130 20)" d="M630 325 C655 155 870 260 808 95 S910 -58 960 -122"/>
+    <path transform="translate(143 22)" d="M630 325 C655 155 870 260 808 95 S910 -58 960 -122"/>
+    <path transform="translate(156 24)" d="M630 325 C655 155 870 260 808 95 S910 -58 960 -122"/>
+    <path transform="translate(169 26)" d="M630 325 C655 155 870 260 808 95 S910 -58 960 -122"/>
+    <path transform="translate(182 28)" d="M630 325 C655 155 870 260 808 95 S910 -58 960 -122"/>
+    <path transform="translate(195 30)" d="M630 325 C655 155 870 260 808 95 S910 -58 960 -122"/>
+    <path transform="translate(208 32)" d="M630 325 C655 155 870 260 808 95 S910 -58 960 -122"/>
+    <path transform="translate(221 34)" d="M630 325 C655 155 870 260 808 95 S910 -58 960 -122"/>
+    <path transform="translate(234 36)" d="M630 325 C655 155 870 260 808 95 S910 -58 960 -122"/>
+    <path transform="translate(247 38)" d="M630 325 C655 155 870 260 808 95 S910 -58 960 -122"/>
+    <path transform="translate(260 40)" d="M630 325 C655 155 870 260 808 95 S910 -58 960 -122"/>
+    <path transform="translate(273 42)" d="M630 325 C655 155 870 260 808 95 S910 -58 960 -122"/>
+    <path transform="translate(286 44)" d="M630 325 C655 155 870 260 808 95 S910 -58 960 -122"/>
+    <path transform="translate(299 46)" d="M630 325 C655 155 870 260 808 95 S910 -58 960 -122"/>
+    <path transform="translate(312 48)" d="M630 325 C655 155 870 260 808 95 S910 -58 960 -122"/>
+    <path transform="translate(325 50)" d="M630 325 C655 155 870 260 808 95 S910 -58 960 -122"/>
+    <path transform="translate(338 52)" d="M630 325 C655 155 870 260 808 95 S910 -58 960 -122"/>
+    <path transform="translate(351 54)" d="M630 325 C655 155 870 260 808 95 S910 -58 960 -122"/>
+    <path transform="translate(364 56)" d="M630 325 C655 155 870 260 808 95 S910 -58 960 -122"/>
+    <path transform="translate(377 58)" d="M630 325 C655 155 870 260 808 95 S910 -58 960 -122"/>
+    <path transform="translate(390 60)" d="M630 325 C655 155 870 260 808 95 S910 -58 960 -122"/>
+    <path transform="translate(403 62)" d="M630 325 C655 155 870 260 808 95 S910 -58 960 -122"/>
+    <path transform="translate(416 64)" d="M630 325 C655 155 870 260 808 95 S910 -58 960 -122"/>
+    <path transform="translate(429 66)" d="M630 325 C655 155 870 260 808 95 S910 -58 960 -122"/>
+    <path transform="translate(442 68)" d="M630 325 C655 155 870 260 808 95 S910 -58 960 -122"/>
+    <path transform="translate(455 70)" d="M630 325 C655 155 870 260 808 95 S910 -58 960 -122"/>
+    <path transform="translate(468 72)" d="M630 325 C655 155 870 260 808 95 S910 -58 960 -122"/>
+    <path transform="translate(481 74)" d="M630 325 C655 155 870 260 808 95 S910 -58 960 -122"/>
+    <path transform="translate(494 76)" d="M630 325 C655 155 870 260 808 95 S910 -58 960 -122"/>
+    <path transform="translate(507 78)" d="M630 325 C655 155 870 260 808 95 S910 -58 960 -122"/>
+    <path transform="translate(520 80)" d="M630 325 C655 155 870 260 808 95 S910 -58 960 -122"/>
+    <path transform="translate(533 82)" d="M630 325 C655 155 870 260 808 95 S910 -58 960 -122"/>
+  </g>
+  <g transform="translate(52 39) scale(.75)">
+  <rect width="256" height="256" rx="57" fill="#103344"/>
+  <path fill="#60d8c0" d="M28 67 96 44v145l-68 23z"/>
+  <path fill="#fff9ed" d="m96 44 64 23v145l-64-23z"/>
+  <path fill="#9ae9d8" d="m160 67 68-23v145l-68 23z"/>
+  <path d="m28 67 68-23 64 23 68-23" fill="none" stroke="#103344" stroke-width="3"/>
+  <path d="m53 166 54-69 40 49 55-54" fill="none" stroke="#103344" stroke-width="10" stroke-linejoin="round"/>
+  <g stroke="#103344" stroke-width="7" fill="#fff9ed">
+    <circle cx="53" cy="166" r="11"/>
+    <circle cx="107" cy="97" r="11"/>
+    <circle cx="147" cy="146" r="11"/>
+    <circle cx="202" cy="92" r="17" fill="#ff8148"/>
+  </g>
+  </g>
+  <text x="261" y="165" fill="#fff9ed" font-family="Helvetica Neue,Helvetica,Arial,sans-serif" font-size="94" letter-spacing="-4" font-weight="700">Paper<tspan fill="#72dfc7">Atlas</tspan></text>
+  <g stroke="#77c7bb" stroke-width="2" fill="none">
+    <path d="M760 184 857 137 936 179 1050 71 1164 115 M857 137 940 60 1050 71 1102 204 936 179"/>
+    <path stroke-dasharray="5 7" d="M857 137 1050 71 M1102 204 1164 115"/>
+  </g>
+  <g fill="#9ae9d8" stroke="#103344" stroke-width="4">
+    <circle cx="760" cy="184" r="8"/><circle cx="857" cy="137" r="13"/>
+    <circle cx="936" cy="179" r="10"/><circle cx="940" cy="60" r="7"/>
+    <circle cx="1102" cy="204" r="8"/><circle cx="1164" cy="115" r="7"/>
+    <circle cx="1050" cy="71" r="18" fill="#ff8148"/>
+  </g>
+</svg>
