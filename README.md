@@ -14,16 +14,13 @@
 
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
+  <a href="#demos">Demos</a> ·
   <a href="docs/guide.md">User guide</a> ·
   <a href="CONTRIBUTING.md">Development</a> ·
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
 PaperAtlas is a desktop app for following a research question across papers. Start with a Zotero collection or a folder of PDFs. The app builds a local index and leaves your Zotero library unchanged.
-
-- **Trace citations.** See which papers cite each other, compare preprint and journal timelines, and inspect the reference behind a connection.
-- **Prepare a journal club.** Generate a Markdown review and up to three editable PowerPoint slides per paper. Combine selected reviews into one deck.
-- **Follow new work.** Rank arXiv and bioRxiv papers by your interests and revisit past daily digests.
 
 ## Quick start
 
@@ -38,6 +35,37 @@ uv run --locked --no-dev python main.py
 ```
 
 Use the same command to launch again. In **Preferences**, confirm your Zotero data folder or choose a PDF folder. Open **Citation map** and select a paper to see its connections.
+
+## Demos
+
+Expand a workflow to watch it in PaperAtlas. These recordings use fictional papers and sample model and feed responses. Processing times are shortened.
+
+<details>
+<summary><strong>Citation map</strong> · Trace references and see who cited a paper</summary>
+
+Select a paper to highlight its references in orange and papers that cite it in blue. Hover over a connection to check the matching reference and PDF page. Switch timelines to compare preprint and journal dates.
+
+![Selecting a paper on the citation map and inspecting the reference behind an orange arrow](docs/assets/citation-map.gif)
+
+</details>
+
+<details>
+<summary><strong>Automatic slides</strong> · Generate and preview an editable PowerPoint deck</summary>
+
+Choose **Review paper** to generate a Markdown review and up to three slides. Use **Preview slides** to check figures and page references before combining selected reviews into one deck.
+
+![Running a paper review and paging through three generated slides with figures from the sample PDF](docs/assets/slide-review.gif)
+
+</details>
+
+<details>
+<summary><strong>Personalized daily digest</strong> · Rank new papers by your interests</summary>
+
+Set keywords for **Core**, **Adjacent** and **Explore**. PaperAtlas ranks arXiv and bioRxiv papers locally and shows which keywords matched. Use **Digest history** to revisit earlier recommendations.
+
+![Setting interest keywords, enabling daily updates and browsing ranked papers with matching terms](docs/assets/daily-digest.gif)
+
+</details>
 
 ## Optional AI reviews
 
