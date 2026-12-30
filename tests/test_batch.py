@@ -42,7 +42,9 @@ def test_replacement(tmp_path, monkeypatch):
         raise ValueError("invalid quote")
 
     monkeypatch.setattr(batch, "generate", fail)
-    assert run() == [("Test", "invalid quote")]
+    assert (
+        "Full review failed" in (message := run()[0][1]) and "invalid quote" in message
+    )
     assert read(folder / "paper.json") == new
 
 
@@ -56,3 +58,25 @@ def test_formula_and_table():
         ],
         2,
     ) == ["$$\nx\n$$", "<table/>"]
+
+
+def test_model_timeout_identifies_stage(tmp_path, monkeypatch):
+    import requests
+
+    def expire(*args):
+        raise requests.ReadTimeout()
+
+    monkeypatch.setattr(batch, "generate", expire)
+    monkeypatch.setattr(batch, "evidence", lambda *args: ["test"])
+    report = batch.run_batch(
+        [dict(title="Example", id="a")],
+        {},
+        tmp_path,
+        dict(model="test"),
+        "",
+        lambda msg: None,
+        lambda: False,
+    )
+    assert report[0][1].startswith("Full review timed out")
+    timing = read(next((tmp_path / "runs").glob("*.json")))["stage_seconds"][0]
+    assert set(timing) == {"PDF extraction", "Full review"}

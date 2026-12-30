@@ -18,9 +18,9 @@ def read_pages(path, p):
 
 
 def source_file(p, home, cfg, progress=lambda s: None):
-    from .engines import linked_source
+    from .engines import editable_source
 
-    return linked_source(p, home, cfg, progress)
+    return editable_source(p, home, cfg, progress)
 
 
 def evidence(p, home, cfg, progress=lambda s: None):

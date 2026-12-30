@@ -1,11 +1,21 @@
 """A single worker serializes indexing, review edits and exports."""
 
+from datetime import datetime
 from pathlib import Path
 
 from .decks import write_deck
-from .extract import draft, identifiers, pages, references, reviewed
+from .extract import (
+    draft,
+    identifiers,
+    pages,
+    references,
+    review_signal,
+    reviewed,
+    set_family,
+)
 from .library import inventory, read, store
-from .review import generate, markdown
+from .markers import citation_mentions
+from .review import draft_path, generate, markdown
 from .source import evidence
 
 
@@ -27,6 +37,7 @@ def scan(home, cfg, progress=print, key=""):
     incoming = list(inventory(Path(cfg["root"])))
     catalog = {}
     changed = set()
+    generated = set()
     type_updates = 0
     errors = []
     for n, p in enumerate(incoming):
@@ -68,9 +79,24 @@ def scan(home, cfg, progress=print, key=""):
                     errors.append(f"{k} date: {exc}")
             if cfg.get("auto") and not old:
                 try:
-                    p.update(generate(p, evidence(p, home, cfg, progress), cfg, key))
+                    from .installer import install
+
+                    if not Path(cfg.get("MinerU", "")).is_file():
+                        cfg = dict(cfg, MinerU=str(install(progress)))
+                    run = home / "runs" / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+                    p.update(
+                        generate(
+                            p,
+                            evidence(p, home, cfg, progress),
+                            dict(cfg, run_dir=run, draft_home=home),
+                            key,
+                        )
+                    )
+                    generated.add(k)
                 except Exception as exc:
                     errors.append(f"{k} AI: {exc}")
+            if old.get("manual_family"):
+                set_family(p, old["manual_family"])
             if old.get("manual_date"):
                 p.update(
                     manual_date=old["manual_date"],
@@ -88,16 +114,38 @@ def scan(home, cfg, progress=print, key=""):
             if old:
                 catalog[k] = old
     ids = list(catalog)
-    if changed or ids != read(home / "active.json", []):
+    relink = bool(changed) or ids != read(home / "active.json", [])
+    backfill = {
+        k
+        for k, p in catalog.items()
+        if "links" in p and ("mentions" not in p or "mention_method" not in p)
+    }
+    updated = changed | backfill
+    if relink or backfill:
         for i, p in enumerate(catalog.values()):
+            if not relink and p["id"] not in backfill:
+                continue
             progress(f"Linking and exporting {i + 1} of {len(ids)}")
-            links = references(p, pages(p, home), catalog.values())
-            if links != p.get("links") or p["id"] in changed:
-                p["links"] = links
+            body = pages(p, home)
+            links = references(p, body, catalog.values())
+            if links == p.get("links") and p["id"] not in updated:
+                continue
+            p["review_signal"] = review_signal(p, body)
+            p["mentions"], p["mention_method"] = citation_mentions(
+                body, links, catalog, p, home
+            )
+            export = p["id"] in changed or (relink and links != p.get("links"))
+            p["links"] = links
+            if export:
                 save(home, p, catalog, cfg)
+                if p["id"] in generated:
+                    draft_path(home, p).unlink(missing_ok=True)
+            else:
+                # Adding map metadata alone must preserve edited slides and notes.
+                store(home / "papers" / p["id"] / "paper.json", p)
         store(home / "active.json", ids)
     if errors:
         store(home / "last-errors.txt", "\n".join(errors))
-    return f"{len(ids)} papers  ·  {len(changed) + type_updates} updated" + (
+    return f"{len(ids)} papers  ·  {len(updated) + type_updates} updated" + (
         f"  ·  {len(errors)} warnings in last-errors.txt" if errors else ""
     )

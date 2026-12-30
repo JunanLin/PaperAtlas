@@ -41,14 +41,14 @@ def write_deck(records, path, style="Atlantic", master=None):
         key=lambda x: (x.name.lower() != "blank", len(x.placeholders)),
     )
 
-    def box(s, x, y, w, h, size, color, bold=False):
+    def box(s, x, y, w, h, size, color, bold=False, top=False):
         tx = slide.shapes.add_textbox(
             *[Inches(v * scale) for v in (x, y, w, h)]
         ).text_frame
         tx.word_wrap = True
         tx.auto_size = MSO_AUTO_SIZE.NONE
         tx.margin_top = tx.margin_bottom = tx.margin_left = tx.margin_right = 0
-        tx.vertical_anchor = MSO_ANCHOR.MIDDLE
+        tx.vertical_anchor = MSO_ANCHOR.TOP if top else MSO_ANCHOR.MIDDLE
         par = tx.paragraphs[0]
         par.text = re.sub(r"[\x00-\x09\x0b-\x1f]", " ", s).replace("\n", "\v")
         par.font.name = font
@@ -57,7 +57,7 @@ def write_deck(records, path, style="Atlantic", master=None):
         par.font.color.rgb = RGBColor.from_string(color)
 
     for p in records:
-        groups = [
+        groups = p.get("groups") or [
             ("Contribution", "Comparisons"),
             ("Methods", "Data or systems"),
             ("Findings", "Limitations"),
@@ -82,7 +82,11 @@ def write_deck(records, path, style="Atlantic", master=None):
                 0.16,
                 12.05,
                 1.18,
-                25 if len(headline) > 80 else 30,
+                25
+                if len(headline) > 80
+                else 27
+                if p.get("briefing") and len(headline) > 53
+                else 30,
                 ink,
                 True,
             )
@@ -94,6 +98,63 @@ def write_deck(records, path, style="Atlantic", master=None):
                 Inches(1.45 * scale),
             )
             rule.line.color.rgb = RGBColor.from_string(accent)
+            if p.get("briefing"):
+                slot = str(index)
+                notes = [p.get("speaker_notes", {}).get(slot, ""), p["title"], p["doi"]]
+                credit = ""
+                pic = visual(p, index)
+                if pic:
+                    stream, ratio, num = pic
+                    w = min(6.9, 5.12 * ratio)
+                    h = w / ratio
+                    slide.shapes.add_picture(
+                        stream,
+                        *[
+                            Inches(v * scale)
+                            for v in (3.85 - w / 2, 4.10 - h / 2, w, h)
+                        ],
+                    )
+                    media = p.get("media", {}).get(slot, {})
+                    origin = f"PDF p. {num}" if num else media["credit"]
+                    credit = f"{p['figure_labels'][slot]} · {origin}"
+                    notes.append(credit + " · Check reuse rights")
+                    if not num:
+                        notes.append(media["url"])
+                for n, k in enumerate(section):
+                    t, source = fields[k]
+                    label = p["labels"][k]
+                    if pic:
+                        x, width = 7.65, 5.10
+                        y = 1.78 + 2.46 * n if len(section) > 1 else 2.77
+                        height = 1.88
+                        size = 17 if len(t) <= 155 else 15 if len(t) <= 200 else 13
+                    else:
+                        x, width = (
+                            (0.68 + 6.2 * n, 5.63) if len(section) > 1 else (1.36, 10.5)
+                        )
+                        y, height, size = 2.66, 2.95, 22 if len(t) <= 155 else 18
+                    box(
+                        label + "   /   " + source,
+                        x,
+                        y,
+                        width,
+                        0.38,
+                        13 if len(label) > 25 else 14,
+                        accent,
+                        True,
+                    )
+                    box(t, x, y + 0.52, width, height, size, ink, top=True)
+                    notes.append(f"{label} · {source}\n{t}\n{p['quotes'][k]}")
+                footer = "   ·   ".join(
+                    v
+                    for v in (p["author"], p["first"], credit, short(p["title"], 83))
+                    if v
+                )
+                box(footer, 0.65, 6.87, 12.04, 0.4, 10, ink)
+                slide.notes_slide.notes_text_frame.text = "\n\n".join(
+                    filter(None, notes)
+                )
+                continue
             box(
                 p["title"]
                 + "    ·    "
@@ -133,7 +194,8 @@ def write_deck(records, path, style="Atlantic", master=None):
                     if pic and len(section) == 1
                     else 1.88 + (2.45 * n if pic else 0)
                 )
-                box(k + "   /   " + source, x, y, 5.9, 0.46, 15, accent, True)
+                label = p.get("labels", {}).get(k, k)
+                box(label + "   /   " + source, x, y, 5.9, 0.46, 15, accent, True)
                 box(
                     t,
                     x,
@@ -147,7 +209,15 @@ def write_deck(records, path, style="Atlantic", master=None):
                     else 19,
                     ink,
                 )
-                notes.append(k + " — " + source + "\n" + t)
+                notes.append(
+                    label
+                    + " — "
+                    + source
+                    + "\n"
+                    + t
+                    + "\n"
+                    + p.get("quotes", {}).get(k, "")
+                )
             box(
                 p["author"] + "   /   " + p["first"] + "   /   " + p["mode"],
                 6.8,

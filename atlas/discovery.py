@@ -149,7 +149,7 @@ def title_work(p, get):
     data = get(
         "https://api.openalex.org/works?filter=title.search:"
         + query
-        + "&per_page=25&select=title,doi,publication_year,authorships,locations,ids",
+        + "&per_page=25&select=title,doi,publication_year,authorships,locations,ids,cited_by_count",
         "OpenAlex",
     )
     matches = []
@@ -458,11 +458,8 @@ def digest(library, cfg, progress):
 def citation_counts(records, progress):
     import requests
 
-    dois = [
-        p["doi"].lower()
-        for p in records
-        if re.fullmatch(r"10\.\d{4,9}/[a-zA-Z0-9._/()-]+", p["doi"])
-    ]
+    keys = {count_key(p): p for p in records}
+    dois = [key for key in keys if re.fullmatch(r"10\.\d{4,9}/[a-zA-Z0-9._/()-]+", key)]
     counts = {}
     for start in range(0, len(dois), 30):
         progress(f"OpenAlex · {start} of {len(dois)} identifiers")
@@ -477,7 +474,24 @@ def citation_counts(records, progress):
         )
         r.raise_for_status()
         for work in r.json()["results"]:
-            counts[work["doi"].lower().split("doi.org/")[-1]] = work["cited_by_count"]
+            key = doi_id(work).lower()
+            if key in keys and type(work.get("cited_by_count")) is int:
+                counts[key] = work["cited_by_count"]
+    missing = [
+        (key, p)
+        for key, p in keys.items()
+        if key not in counts and p.get("title") and p.get("author")
+    ]
+    for i, (key, p) in enumerate(missing, 1):
+        progress(f"OpenAlex · matching title {i} of {len(missing)}")
+        try:
+            work = title_work(p, lambda url, _: fetch(url).json())
+        except (requests.RequestException, ValueError):
+            if not counts:
+                raise
+            break
+        if work and type(work.get("cited_by_count")) is int:
+            counts[key] = work["cited_by_count"]
     return counts
 
 
@@ -509,3 +523,49 @@ def bio_url(value):
     if not re.fullmatch(r"10\.\d+/[\d.]+", doi):
         return value
     return f"https://www.biorxiv.org/content/{doi}v1"
+
+
+def count_key(p):
+    doi = (
+        doi_id(p)
+        or p.get("matched_doi")
+        or ("10.48550/arXiv." + p["arxiv"] if p.get("arxiv") else "")
+    )
+    return doi.lower() or "paper/" + p["id"]
+
+
+def journal_lookup(p, allow_title=False):
+    """Find a journal record without changing first-appearance metadata."""
+    result = p.copy()
+    errors = []
+
+    def get(url, name):
+        try:
+            return fetch(url).json()
+        except (ValueError, requests.RequestException):
+            errors.append(name)
+            return {}
+
+    doi = doi_id(p) or p.get("matched_doi", "")
+    if (
+        allow_title
+        and (not doi or doi.lower().startswith(("10.48550/arxiv.", "10.1101/")))
+        and p.get("author")
+        and p.get("title")
+    ):
+        work = title_work(p, get) or {}
+        doi = doi_id(work) or doi
+    if doi and not doi.lower().startswith("10.48550/arxiv."):
+        url = "https://api.crossref.org/works/" + quote(doi)
+        msg = get(url, "Crossref").get("message", {})
+        dates = crossref_dates(msg, doi)
+        if dates and msg.get("type") == "journal-article":
+            valid = [
+                v
+                for k, v in dates.items()
+                if k != "posted" and v <= dt.date.today().isoformat()
+            ]
+            if valid:
+                result.update(journal_date=min(valid), journal_url=url)
+    result["journal_errors"] = errors
+    return result

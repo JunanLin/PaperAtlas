@@ -7,7 +7,7 @@ from functools import lru_cache
 from .extract import reference_start
 from .library import norm, read
 
-MODES = ("First appearance", "Local PDF version", "Journal publication")
+MODES = ("First appearance", "Journal publication")
 OUT = "#c54a09"
 IN = "#1268ac"
 BOTH = "#7940af"
@@ -46,13 +46,11 @@ def pdf_info(path):
 
 def position(p, mode, stamp):
     if mode == 1:
-        return stamp
-    if mode == 2:
         if p.get("journal_date"):
             return p["journal_date"], "Crossref journal date"
+        if stamp[1] == "Published in PDF":
+            return stamp
         if p.get("is_journal"):
-            if stamp[1] == "Published in PDF":
-                return stamp
             value = p.get("date", "")
             if re.fullmatch(r"(?:19|20)\d{2}(?:-\d{2}(?:-\d{2})?)?", value):
                 for n in (10, 7, 4):

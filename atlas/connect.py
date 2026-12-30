@@ -10,11 +10,11 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPushButton,
-    QSpinBox,
 )
 
 from .credentials import load_key, save_key
-from .transport import address, request, tunnel
+from .transport import REVIEW_TIMEOUT, address, request, tunnel
+from .widgets import Stepper
 
 
 def configure(parent, worker):
@@ -31,12 +31,12 @@ def configure(parent, worker):
     form.addRow("Connection", mode)
     host = QLineEdit(old.get("station", ""))
     host.setPlaceholderText("100.x.x.x")
-    form.addRow("Workstation", host)
+    form.addRow("LLM Host IP", host)
     user = QLineEdit(old.get("ssh_user", ""))
-    form.addRow("Linux username", user)
+    form.addRow("SSH username", user)
 
     def port(name, title, default):
-        w = QSpinBox()
+        w = Stepper(title)
         w.setRange(1, 65535)
         w.setValue(old.get(name, default))
         form.addRow(title, w)
@@ -44,9 +44,24 @@ def configure(parent, worker):
 
     ssh = port("ssh_port", "SSH port", 22)
     api = port("strata_port", "API port", 8080)
-    bind = QCheckBox("Forward to workstation address instead of localhost")
+    timeout = Stepper("Review timeout in minutes")
+    timeout.setRange(1, 60)
+    timeout.setValue(old.get("review_timeout", REVIEW_TIMEOUT) // 60)
+    timeout.setToolTip(
+        "Maximum wait for data during each model request. Testing the connection uses a shorter timeout."
+    )
+    form.addRow("Review timeout (min)", timeout)
+    bind = QCheckBox("Forward to the host IP instead of 127.0.0.1")
     bind.setChecked(old.get("station_bind", False))
+    bind.setToolTip(
+        "Off forwards to the remote machine’s loopback interface. Enable only if the API listens on its host IP exclusively. This has no effect on SSH authentication."
+    )
     form.addRow(bind)
+    forwarding = QLabel(
+        "Leave off for remote localhost. Enable only if the API listens exclusively on the host IP, such as its Tailscale address. This does not affect SSH login."
+    )
+    forwarding.setWordWrap(True)
+    form.addRow(forwarding)
     note = QLabel()
     note.setWordWrap(True)
     form.addRow(note)
@@ -85,13 +100,13 @@ def configure(parent, worker):
 
     def show(*args):
         i = mode.currentIndex()
-        for w in (user, ssh, bind):
-            w.setEnabled(i == 0)
-        for w in (host, api, token, remember, test, model):
+        for w in (user, ssh, bind, forwarding):
+            form.setRowVisible(w, i == 0)
+        for w in (host, api, timeout, token, remember, test, model):
             w.setEnabled(i != 2)
         note.setText(
             [
-                "Uses system SSH with an already trusted host and a non-interactive SSH login. The app reconnects while open.",
+                "SSH requires a remote account and a working key or agent.",
                 "Use only a trusted Tailscale peer. HTTP relies on Tailscale encryption. PaperAtlas cannot verify tailnet membership.",
                 "Stops the tunnel and clears the session key. Set your standard API in Preferences.",
             ][i]
@@ -118,6 +133,7 @@ def configure(parent, worker):
             ssh_port=ssh.value(),
             strata_port=api.value(),
             station_bind=bind.isChecked(),
+            review_timeout=timeout.value() * 60,
         )
         cfg["endpoint"] = address(cfg)
         return cfg

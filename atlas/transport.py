@@ -14,6 +14,8 @@ from pathlib import Path
 
 import requests
 
+REVIEW_TIMEOUT = 15 * 60
+
 
 def address(config):
     host = config["station"].strip()
@@ -34,7 +36,7 @@ def address(config):
         raise ValueError("Unknown connection mode.")
     user = config["ssh_user"]
     if not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]*", user):
-        raise ValueError("Enter the Linux SSH username.")
+        raise ValueError("Enter the remote SSH username.")
     if not 1 <= int(config["ssh_port"]) <= 65535:
         raise ValueError("Invalid SSH port.")
     target = host if config.get("station_bind") else "127.0.0.1"
@@ -135,15 +137,23 @@ class Tunnel:
         self.error = (
             "SSH failed. Check trusted host, SSH key or agent, and Tailscale. " + error
         )
+        if "Permission denied" in error:
+            self.error = (
+                "SSH login rejected. Check the remote username and authorized key or SSH agent. This connection cannot prompt for a password. "
+                + error
+            )
         self.retry = time.monotonic() + 60
         raise ConnectionError(self.error)
 
     def request(self, cfg, headers, payload):
         self.start(cfg)
-        conn = http.client.HTTPConnection("127.0.0.1", cfg["strata_port"], timeout=120)
+        timeout = cfg.get("review_timeout", REVIEW_TIMEOUT) if payload else 15
+        conn = http.client.HTTPConnection(
+            "127.0.0.1", cfg["strata_port"], timeout=timeout
+        )
         try:
             conn.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            conn.sock.settimeout(120 if payload else 15)
+            conn.sock.settimeout(timeout)
             conn.sock.connect(str(self.path))
             conn.request(
                 "POST" if payload else "GET",
@@ -157,6 +167,9 @@ class Tunnel:
                     f"Strata HTTP {response.status}. Check the API key and model."
                 )
             return json.loads(response.read())
+        except TimeoutError:
+            self.stop()
+            raise
         except (OSError, http.client.HTTPException) as exc:
             self.stop()
             raise ConnectionError(
@@ -186,9 +199,13 @@ def request(cfg, key, payload=None):
             url + ("/chat/completions" if payload else "/models"),
             headers=headers,
             json=payload,
-            timeout=(6, 120 if payload else 15),
+            timeout=(6, cfg.get("review_timeout", REVIEW_TIMEOUT) if payload else 15),
             allow_redirects=False,
         )
+        if r.status_code == 401:
+            raise ValueError(
+                "HTTP 401 · The service rejected API authentication. Check the server API key and port. Enter the raw key without Bearer, not an SSH or Tailscale key."
+            )
         if r.status_code != 200:
             raise ValueError(
                 f"Strata HTTP {r.status_code}. Check the key, address and port."

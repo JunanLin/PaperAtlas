@@ -7,7 +7,6 @@ import requests
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
-    QComboBox,
     QDialog,
     QLineEdit,
     QWidget,
@@ -61,14 +60,10 @@ def test_preferences_save_switch_forget(tmp_path, monkeypatch):
             box.setChecked(True)
         else:
             assert box.isChecked()
-            provider = next(
-                w
-                for w in dialog.findChildren(QComboBox)
-                if w.currentText() == "DeepSeek"
-            )
-            provider.setCurrentText("OpenAI")
+            url = dialog.findChild(QLineEdit, "endpoint")
+            url.setText("https://api.openai.com/v1")
             assert not key.text() and not box.isChecked()
-            provider.setCurrentText("DeepSeek")
+            url.setText("https://api.deepseek.com")
             assert key.text() == "fake-credential"
             box.setChecked(False)
         return 1
@@ -108,3 +103,27 @@ def test_offline_feed(monkeypatch):
     with pytest.raises(discovery.FeedUnavailable, match="DNS") as failure:
         discovery.digest([], {}, lambda _: None)
     assert len(str(failure.value)) < 90
+
+
+def test_model_discovery(monkeypatch):
+    from atlas.review import model_ids
+
+    class Response:
+        status_code = 200
+
+        def json(self):
+            return {"data": [{"id": "model-b"}, {"id": "model-a"}]}
+
+    def get(url, **kw):
+        assert url == "https://example.org/v1/models"
+        assert kw["headers"] == {"Authorization": "Bearer synthetic"}
+        assert not kw["allow_redirects"]
+        return Response()
+
+    monkeypatch.setattr("requests.get", get)
+    assert model_ids(dict(endpoint="https://example.org/v1/"), "synthetic") == [
+        "model-a",
+        "model-b",
+    ]
+    with pytest.raises(ValueError):
+        model_ids(dict(endpoint="http://example.org/v1"), "")

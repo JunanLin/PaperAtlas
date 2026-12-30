@@ -128,26 +128,13 @@ print(json.dumps(render_content_list(doc)))
     return dest, dest.read_text(encoding="utf8").split(sep)
 
 
-def linked_source(p, home, cfg, progress):
-    """Link original pages for inspection without adding local paths to model input."""
-    import pypdfium2 as pdf
-
+def editable_source(p, home, cfg, progress):
+    """Keep the original extraction and any edits, without rendering page copies."""
     source, pages = external(p, home, cfg, progress)
+    # Preserve the old editable path. Legacy page links are stripped by read_pages.
     dest = source.with_suffix(".linked.md")
-    if dest.exists():
-        return dest
-    folder = source.with_suffix("")
-    folder.mkdir(exist_ok=True)
-    output = []
-    with pdf.PdfDocument(p["path"]) as doc:
-        for i, text in enumerate(pages):
-            filename = f"page-{i + 1:03}.png"
-            if not (folder / filename).exists():
-                progress(f"Rendering original page {i + 1} of {len(doc)}")
-                doc[i].render(scale=1.8).to_pil().save(folder / filename)
-            heading, _, body = text.partition("\n")
-            output.append(
-                f"{heading}\n\n[Original page image]({folder.name}/{filename})\n{body}"
-            )
-    store(dest, "\n\n".join(output))
+    if not dest.exists():
+        store(dest, "\n\n".join(pages))
+    else:
+        progress("Using cached source Markdown")
     return dest

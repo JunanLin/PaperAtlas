@@ -2,11 +2,14 @@
 
 from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE as Shape
-from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QImage, QPainter
+from pptx.enum.text import MSO_ANCHOR
+from PySide6.QtCore import QEasingCurve, QEvent, QPropertyAnimation, QRectF, Qt, QTimer
+from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
+    QGraphicsScene,
+    QGraphicsView,
     QLabel,
     QScrollArea,
     QSizePolicy,
@@ -15,14 +18,93 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .review import prompt
+from .prompt_editor import PromptEditor
+from .review import prompt, slide_instructions
 from .widgets import button, label, row
+
+SLIDES_HEADER = "<h3>Slides</h3>Click a figure or table to enlarge it"
+
+
+class FigureView(QGraphicsView):
+    def __init__(self, data):
+        super().__init__()
+        scene = QGraphicsScene(self)
+        self.setScene(scene)
+        picture = scene.addPixmap(QPixmap.fromImage(QImage.fromData(data)))
+        picture.setTransformationMode(Qt.SmoothTransformation)
+        self.setSceneRect(picture.boundingRect())
+        self.fitting = True
+        self.setDragMode(QGraphicsView.ScrollHandDrag)
+        self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
+        # Drag to pan. Keep the viewport stable while fitting on resize.
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+
+    def fit(self):
+        self.fitting = True
+        self.fitInView(self.sceneRect(), Qt.KeepAspectRatio)
+        self.centerOn(self.sceneRect().center())
+
+    def actual_size(self):
+        self.fitting = False
+        self.resetTransform()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self.fitting:
+            self.fit()
+
+    def zoom(self, factor):
+        self.fitting = False
+        current = self.transform().m11()
+        target = max(0.01, min(64, current * factor))
+        self.scale(target / current, target / current)
+
+    def wheelEvent(self, event):
+        pixels = event.pixelDelta().y()
+        steps = pixels / 60 if pixels else event.angleDelta().y() / 120
+        if steps:
+            self.zoom(1.15 ** max(-8, min(8, steps)))
+        event.accept()
+
+    def viewportEvent(self, event):
+        if (
+            event.type() == QEvent.NativeGesture
+            and event.gestureType() == Qt.ZoomNativeGesture
+        ):
+            self.zoom(1 + event.value())
+            return True
+        return super().viewportEvent(event)
 
 
 class Canvas(QWidget):
+    def mousePressEvent(self, event):
+        for rect, data in getattr(self, "pictures", []):
+            if event.button() != Qt.LeftButton or not rect.contains(event.position()):
+                continue
+            dialog = QDialog(self)
+            dialog.setWindowTitle("Original exhibit")
+            layout = QVBoxLayout(dialog)
+            view = FigureView(data)
+            layout.addWidget(view, 1)
+            layout.addLayout(
+                row(
+                    button("Fit to Window", view.fit),
+                    button("Actual Size", view.actual_size),
+                    None,
+                    button("Close", dialog.accept),
+                )
+            )
+            dialog.resize(self.screen().availableGeometry().size() * 0.84)
+            dialog.exec()
+            dialog.deleteLater()
+            return
+        super().mousePressEvent(event)
+
     def paintEvent(self, event):
         if not hasattr(self, "slide"):
             return
+        self.pictures = []
         painter = QPainter(self)
         painter.setRenderHint(QPainter.SmoothPixmapTransform)
         w = min(self.width() - 4, (self.height() - 4) * 16 / 9)
@@ -34,9 +116,14 @@ class Canvas(QWidget):
                 *[factor * v for v in (obj.left, obj.top, obj.width, obj.height)]
             )
             if obj.shape_type == Shape.PICTURE:
-                painter.drawImage(rect, QImage.fromData(obj.image.blob))
+                data = obj.image.blob
+                self.pictures.append((painter.transform().mapRect(rect), data))
+                painter.drawImage(rect, QImage.fromData(data))
             elif obj.shape_type == Shape.LINE:
-                painter.setPen(QColor("#bd520e"))
+                try:
+                    painter.setPen(QColor("#" + str(obj.line.color.rgb)))
+                except (TypeError, AttributeError):
+                    painter.setPen(QColor("#bd520e"))
                 painter.drawLine(rect.topLeft(), rect.bottomRight())
             elif obj.has_text_frame and obj.text:
                 f = obj.text_frame.paragraphs[0].font
@@ -51,7 +138,12 @@ class Canvas(QWidget):
                 painter.setPen(color)
                 painter.drawText(
                     rect,
-                    Qt.AlignVCenter | Qt.TextWordWrap,
+                    (
+                        Qt.AlignTop
+                        if obj.text_frame.vertical_anchor == MSO_ANCHOR.TOP
+                        else Qt.AlignVCenter
+                    )
+                    | Qt.TextWordWrap,
                     obj.text.replace("\v", "\n"),
                 )
         painter.end()
@@ -67,6 +159,7 @@ class Preview(QWidget):
         layout.addLayout(
             row(button("← Map", back), None, self.prev, self.counter, self.next)
         )
+        layout.addWidget(QLabel(SLIDES_HEADER))
         self.canvas = Canvas()
         layout.addWidget(self.canvas, 1)
 
@@ -94,13 +187,11 @@ def edit_prompt(parent, p, path):
     layout = QVBoxLayout(d)
     layout.addWidget(
         label(
-            "Additional instructions for all reviews · leave empty to restore the default"
+            "Changes apply to this paper only. Use Prompts in the sidebar to edit global defaults."
         )
     )
-    extra = QTextEdit()
-    extra.setPlainText(parent.cfg.get("guidance", ""))
-    extra.setMaximumHeight(95)
-    layout.addWidget(extra)
+    prompts = PromptEditor(parent.cfg, p)
+    layout.addWidget(prompts, 1)
     layout.addWidget(
         label(
             f"{p.get('page_count', 'All')} PDF pages · "
@@ -122,7 +213,12 @@ def edit_prompt(parent, p, path):
             if not force and stamp == last:
                 return
             body = read_pages(path, p)
-            content = prompt(p, body, {**parent.cfg, "guidance": extra.toPlainText()})
+            content = (
+                prompt(p, body, prompts.values())
+                + "\n\nSTEP 2 · SLIDES\n"
+                + slide_instructions(prompts.values()["slide_prompt"])
+                + "\nFollowed by the chosen keywords, short PDF captions and matched review sections."
+            )
             last = stamp
         except (OSError, ValueError) as exc:
             last = None
@@ -135,10 +231,19 @@ def edit_prompt(parent, p, path):
     timer = QTimer(d)
     timer.timeout.connect(lambda: update(False))
     timer.start(750)
-    extra.textChanged.connect(update)
+    debounce = QTimer(d)
+    debounce.setSingleShot(True)
+    debounce.timeout.connect(update)
+    for editor in prompts.editors.values():
+        editor.textChanged.connect(lambda: debounce.start(200))
     update()
-    layout.addWidget(message)
+    layout.addWidget(message, 1)
     actions = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+    save = actions.button(QDialogButtonBox.Save)
+    save.setText("Save for this paper")
+    save.setToolTip(
+        "Save changes only for this paper. Choose Follow family settings to remove an override."
+    )
     actions.accepted.connect(d.accept)
     actions.rejected.connect(d.reject)
     layout.addWidget(actions)
@@ -146,7 +251,7 @@ def edit_prompt(parent, p, path):
     timer.stop()
     d.deleteLater()
     if result:
-        return extra.toPlainText().strip()
+        return prompts.overrides()
 
 
 class InlineSlide(Canvas):
@@ -219,6 +324,8 @@ class PaperView(QScrollArea):
             if deck:
                 try:
                     prs = Presentation(deck)
+                    if len(prs.slides):
+                        text(SLIDES_HEADER)
                     for slide in prs.slides:
                         layout.addWidget(InlineSlide(slide, prs.slide_width))
                 except Exception:
@@ -235,16 +342,62 @@ class PaperView(QScrollArea):
             layout.addWidget(toggle)
             links = text("".join(refs))
 
+            collapse = QPropertyAnimation(links, b"maximumHeight", page)
+            collapse.setEasingCurve(QEasingCurve.InOutCubic)
+            collapse.setDuration(340)
+            links.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+
+            def finish_collapse():
+                links.hide()
+                links.setMaximumHeight(16777215)
+
+            collapse.finished.connect(finish_collapse)
+
             def expand(on):
                 self.pending.stop()
                 self.scroll.stop()
-                links.setVisible(on)
+                collapse.stop()
+                if not on and not links.isHidden() and self.widget() is page:
+                    toggle.setText(f"▸ Library citation matches ({len(refs)})")
+                    bar = self.verticalScrollBar()
+                    collapse.setStartValue(links.height())
+                    collapse.setEndValue(0)
+                    self.scroll.setDuration(collapse.duration())
+                    self.scroll.setStartValue(bar.value())
+                    self.scroll.setEndValue(
+                        min(
+                            bar.value(),
+                            max(
+                                0,
+                                toggle.geometry().bottom()
+                                + 16
+                                - self.viewport().height(),
+                            ),
+                        )
+                    )
+                    self.scroll.start()
+                    collapse.start()
+                    return
+                self.scroll.setDuration(650)
+                # Showing links first compresses the layout into the old page
+                # height. Finish the height-for-width pass before Qt can paint.
+                page.setUpdatesEnabled(False)
+                try:
+                    toggle.setText(
+                        ("▾" if on else "▸")
+                        + f" Library citation matches ({len(refs)})"
+                    )
+                    links.setMaximumHeight(16777215)
+                    links.setVisible(on)
+                    layout.activate()
+                    if self.widget() is page:
+                        height = layout.totalHeightForWidth(page.width())
+                        page.resize(page.width(), max(self.viewport().height(), height))
+                        layout.activate()
+                finally:
+                    page.setUpdatesEnabled(True)
                 if on:
-                    # Wait for Qt to recompute the wrapped text and scroll range.
-                    self.pending.start(30)
-                toggle.setText(
-                    ("▾" if on else "▸") + f" Library citation matches ({len(refs)})"
-                )
+                    self.pending.start(0)
 
             toggle.toggled.connect(expand)
             toggle.setEnabled(bool(refs))

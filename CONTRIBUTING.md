@@ -30,3 +30,7 @@ The app and development tools use `pyproject.toml` and `uv.lock`. The optional M
 Use `uv run --locked sh packaging/mac.sh` for the regular profile or `uv run --locked sh packaging/dev.sh` for the isolated development profile. Both use the [vector logo](docs/assets/logo.svg). Run `uv run --locked python packaging/icon.py` on macOS to regenerate the README cover and application icon after editing the logo.
 
 These builds are ad hoc signed for local testing. Before publishing binaries, check [third-party notices](THIRD_PARTY.md), sign and notarize the app, and provide checksums, compatibility notes and release notes.
+
+## Updating the bundled PDF extractor
+
+The build runs `packaging/bundle_mineru.py` before PyInstaller. It creates a clean managed Python 3.12 distribution, installs the MinerU version in `atlas/installer.py`, verifies its renderer and CLI, and adds a compressed archive to the application. Keep runtime files in ignored build directories. For each release, review newer MinerU versions and dependency notices, update the version pin after compatibility testing, then verify extraction on a representative paper and compare page numbers, captions and tables. Model weights download separately. The app reuses existing installations of the same version and leaves older versions intact.

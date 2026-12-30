@@ -183,3 +183,47 @@ def test_digest_history(tmp_path):
     assert read(folder / "2026-01-01_earlier 001.json") == first
     assert read(folder / "2026-01-01.json") == second
     assert read(tmp_path / "digest.json") == third
+
+
+def test_journal_lookup_respects_manual_date(monkeypatch):
+    from atlas import discovery
+    from atlas.citations import position
+
+    class Response:
+        def json(self):
+            return dict(
+                message={
+                    "type": "journal-article",
+                    "DOI": "10.1234/test",
+                    "published-online": {"date-parts": [[2020, 3, 14]]},
+                }
+            )
+
+    monkeypatch.setattr(discovery, "fetch", lambda url: Response())
+    p = dict(first="2017", manual_date="2017", doi="10.1234/test")
+    updated = discovery.journal_lookup(p)
+    assert updated["first"] == "2017"
+    assert position(updated, 1, ("", ""))[0] == "2020-03-14"
+
+
+def test_counts_for_library(monkeypatch):
+    from atlas import discovery
+
+    class Response:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {
+                "results": [
+                    {"doi": "https://doi.org/10.1234/test", "cited_by_count": 0}
+                ]
+            }
+
+    monkeypatch.setattr("requests.get", lambda *args, **kwargs: Response())
+    monkeypatch.setattr(discovery, "title_work", lambda p, get: dict(cited_by_count=8))
+    papers = [
+        dict(id="a", doi="10.1234/test"),
+        dict(id="b", title="Example", author="Smith"),
+    ]
+    assert discovery.citation_counts(papers, print) == {"10.1234/test": 0, "paper/b": 8}

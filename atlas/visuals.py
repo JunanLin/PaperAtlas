@@ -2,13 +2,36 @@
 
 import re
 from io import BytesIO
+from pathlib import Path
 
 import pypdfium2 as pdf
+import pypdfium2.raw as raw
+
+PDF_ERRORS = (pdf.PdfiumError, OSError, ValueError, IndexError, OverflowError)
 
 
 def visual(p, index):
+    try:
+        return _visual(p, index)
+    except PDF_ERRORS:
+        if not p.get("briefing"):
+            raise
+
+
+def _visual(p, index):
+    source = p.get("media", {}).get(str(index))
+    if source:
+        from PIL import Image
+
+        try:
+            data = Path(source["path"]).read_bytes()
+            with Image.open(BytesIO(data)) as img:
+                img.verify()
+                return BytesIO(data), img.width / img.height, None
+        except (OSError, ValueError, Image.DecompressionBombError):
+            pass
     spec = p.get("visuals", {}).get(str(index))
-    if not spec and (index != 2 or not p.get("path")):
+    if not spec and (p.get("groups") or index != 2 or not p.get("path")):
         return
     with pdf.PdfDocument(p["path"]) as doc:
         if not spec:
@@ -38,8 +61,13 @@ def visual(p, index):
         if not spec:
             return
         num, *rect = spec
-        img = doc[num - 1].render(scale=2.3).to_pil()
-        crop = img.crop(tuple(round(a * b) for a, b in zip(rect, img.size * 2)))
+        page = doc[num - 1]
+        w, h = page.get_size()
+        left, top, right, bottom = rect
+        scale = min(4, 2400 / max(w * (right - left), h * (bottom - top)))
+        crop = page.render(
+            scale=scale, crop=(w * left, h * (1 - bottom), w * (1 - right), h * top)
+        ).to_pil()
         buf = BytesIO()
         crop.save(buf, "PNG")
         return buf, crop.width / crop.height, num
@@ -66,98 +94,184 @@ def packet(p, folder, progress):
     return "Layout pages and candidate tables saved locally."
 
 
-def locate(path, labels):
-    """Find captioned exhibits in a single-column layout using print whitespace."""
-    import pdfplumber
+LABEL = re.compile(r"(fig(?:ure)?\.?|table)\s*([A-Z]?\d{1,3}|[IVX]+)\b", re.I)
+CAPTION = re.compile(
+    r"^[ \t]*" + LABEL.pattern + r"[ \t]*(?:[.:|–—]|\r?$)", re.I | re.M
+)
 
+
+def canonical(label):
+    m = LABEL.fullmatch(str(label).strip().rstrip(".:|").strip())
+    if m:
+        return ("Table " if m[1].lower() == "table" else "Figure ") + m[2].upper()
+
+
+def catalog(path):
+    try:
+        return _catalog(path)
+    except PDF_ERRORS:
+        return {}
+
+
+def _catalog(path):
+    """Read caption identities and locations once, independent of model page guesses."""
+    found = {}
+    duplicates = set()
+    if not path or not Path(path).is_file():
+        return found
+    with pdf.PdfDocument(path) as doc:
+        for n, page in enumerate(doc, 1):
+            text = page.get_textpage()
+            try:
+                content = text.get_text_range()
+                for m in CAPTION.finditer(content):
+                    index = raw.FPDFText_GetCharIndexFromTextIndex(text, m.start(1))
+                    if index < 0:
+                        continue
+                    x, _, _, y = text.get_charbox(index)
+                    w, h = page.get_size()
+                    if x > w * 0.72 or not 0 < y < h:
+                        continue
+                    name = canonical(m[1] + m[2])
+                    if name in found:
+                        duplicates.add(name)
+                        continue
+                    caption = " ".join(content[m.end() : m.end() + 240].split())
+                    found[name] = dict(
+                        page=n, x=x / w, y=1 - y / h, caption=caption[:145]
+                    )
+            finally:
+                text.close()
+                page.close()
+    return {k: v for k, v in found.items() if k not in duplicates}
+
+
+def _bounds(page, name, item, peers):
+    """Use caption anchors, prose and gutters, preserving whitespace between panels."""
+    w, h = page.get_size()
+    img = (
+        page.render(scale=min(1, 1200 / max(w, h)))
+        .to_pil()
+        .convert("L")
+        .point(lambda c: 255 if c < 215 else 0)
+    )
+    width, height = img.size
+    x, y = round(item["x"] * width), round(item["y"] * height)
+    table = name.startswith("Table")
+    left, right = 0, width
+    top, bottom = int(height * 0.055), int(height * 0.945)
+    if table:
+        top = y + 9
+    else:
+        bottom = y - 3
+    if bottom - top < 36:
+        return
+    # Determine whether the opposite column contains prose. Do not cut a
+    # full-width multi-panel plot solely because a gutter runs through it.
+    text = page.get_textpage()
+    prose = []
+    try:
+        content = text.get_text_range()
+        for m in re.finditer(r"(?m)^[^\r\n]{45,}", content):
+            if len(re.findall(r"[a-zA-Z]{3,}", m[0])) < 7:
+                continue
+            idx = raw.FPDFText_GetCharIndexFromTextIndex(text, m.start())
+            if idx >= 0:
+                a, _, _, b = text.get_charbox(idx)
+                if raw.FPDFText_GetFontSize(text, idx) >= 8.5:
+                    prose.append((a / w, round((1 - b / h) * height)))
+    finally:
+        text.close()
+    opposite = [b for a, b in prose if top < b < bottom and a > 0.47]
+    if x >= width * 0.48:
+        left = width // 2
+    elif x < width * 0.23 and (
+        len(opposite) >= 4
+        or any(v["x"] >= 0.48 and abs(v["y"] - item["y"]) < 0.12 for v in peers)
+    ):
+        right = width // 2
+    for other in peers:
+        if not left <= other["x"] * width < right:
+            continue
+        boundary = round(other["y"] * height)
+        if table and boundary > top:
+            bottom = min(bottom, boundary - 3)
+        if not table and boundary < bottom:
+            top = max(top, boundary + 10)
+    lines = sorted(
+        b for a, b in prose if left <= a * width < right and top <= b < bottom
+    )
+    runs = [b for a, b in zip(lines, lines[1:]) if 6 <= b - a <= 17]
+    if runs:
+        if table:
+            bottom = min(bottom, runs[0] - 16)
+        else:
+            top = max(top, runs[-1] + 12)
+    if bottom - top < 32:
+        return
+    band = img.crop((left, top, right, bottom))
+    rows = band.getprojection()[1]
+    # Keep closely spaced subpanels together. Stop at a clear page break.
+    gaps = [m for m in re.finditer(b"\x00{24,}", bytes(rows))]
+    if table:
+        for m in gaps:
+            if m.start() > 38:
+                bottom = top + m.start()
+                break
+    else:
+        for m in reversed(gaps):
+            if len(rows) - m.end() > 55:
+                top += m.end()
+                break
+    box = img.crop((left, top, right, bottom)).getbbox()
+    if not box:
+        return
+    a, b, c, d = box
+    if d - b < 30 or c - a < width * 0.2:
+        return
+    return [
+        item["page"],
+        max(left, left + a - 3) / width,
+        max(0, top + b - 3) / height,
+        min(right, left + c + 3) / width,
+        min(bottom, top + d + 3) / height,
+    ]
+
+
+def locate(path, labels, inventory=None):
+    try:
+        return _locate(path, labels, inventory)
+    except PDF_ERRORS:
+        return {}
+
+
+def _locate(path, labels, inventory=None):
+    if not labels:
+        return {}
+    if inventory is None:
+        inventory = catalog(path)
     result = {}
-    with pdfplumber.open(path) as source, pdf.PdfDocument(path) as doc:
-        for slot in ("0", "1", "2"):
-            pair = labels.get(slot)
+    with pdf.PdfDocument(path) as doc:
+        for slot, pair in labels.items():
             if not isinstance(pair, list) or len(pair) != 2:
                 continue
-            n, name = pair
-            if (
-                type(n) is not int
-                or not 1 <= n <= len(doc)
-                or not isinstance(name, str)
-                or not re.fullmatch(r"(Figure|Table) [A-Z]?\d+", name)
-            ):
+            name = canonical(pair[1])
+            item = inventory.get(name)
+            if not item or item["page"] != pair[0]:
                 continue
-            page = source.pages[n - 1]
-            words = page.extract_words(x_tolerance_ratio=0.12)
-            tag, number = name.split()
-            caption = next(
-                (
-                    w
-                    for w, v in zip(words, words[1:])
-                    if w["text"] == tag
-                    and v["text"] in (number + ":", number + ".")
-                    and (
-                        w["x0"] < page.width * 0.24
-                        or (
-                            tag == "Figure"
-                            and 0.49 * page.width <= w["x0"] <= 0.59 * page.width
-                        )
-                    )
-                ),
-                None,
-            )
-            if not caption:
-                continue
-            img = (
-                doc[n - 1]
-                .render(scale=1)
-                .to_pil()
-                .convert("L")
-                .point(lambda v: 255 if v < 210 else 0)
-            )
-            width, height = img.size
-            y = round(caption["top"])
-            start, end = round(0.065 * height), round(0.94 * height)
-            if caption["x0"] >= page.width * 0.49:
-                # Isolate a right-column figure before looking for whitespace.
-                img.paste(0, (0, 0, int(caption["x0"]) - 2, height))
-            if tag == "Figure":
-                end = y - 3
-                if end - start < 55 or y > height * 0.92:
-                    continue
-                for r in range(end - 60, start + 12, -1):
-                    if not img.crop((0, r - 12, width, r)).getbbox():
-                        start = r
-                        break
-                else:
-                    if y > height * 0.6:
-                        continue
-            else:
-                start = y - 4
-                for r in range(y + 65, end - 16):
-                    if not img.crop((0, r, width, r + 16)).getbbox():
-                        end = r
-                        break
-                else:
-                    continue
-                # Exclude prose above a ruled table when its top and bottom borders are clear.
-                rules = [
-                    line["top"]
-                    for line in page.lines
-                    if line["width"] > width * 0.36 and y < line["top"] < end
-                ]
-                if rules and max(rules) - min(rules) > 60 and min(rules) - y < 75:
-                    start = int(min(rules)) - 4
-            if end <= start:
-                continue
-            bounds = img.crop((0, start, width, end)).getbbox()
-            if not bounds:
-                continue
-            left, top, right, bottom = bounds
-            if bottom - top < 42 or right - left < width * 0.28:
-                continue
-            result[slot] = [
-                n,
-                max(0, left - 3) / width,
-                max(start, start + top - 3) / height,
-                min(width, right + 3) / width,
-                min(end, start + bottom + 3) / height,
+            peers = [
+                v
+                for v in inventory.values()
+                if v is not item and v["page"] == item["page"]
             ]
+            page = doc[item["page"] - 1]
+            try:
+                try:
+                    rect = _bounds(page, name, item, peers)
+                except PDF_ERRORS:
+                    continue
+                if rect:
+                    result[slot] = rect
+            finally:
+                page.close()
     return result

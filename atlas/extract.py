@@ -50,6 +50,14 @@ def classify(p):
     return topics or ["Other"]
 
 
+def set_family(p, family):
+    if family:
+        p.update(manual_family=family, topics=[family])
+    else:
+        p.pop("manual_family", None)
+        p["topics"] = classify(p)
+
+
 FIELDS = (
     "Contribution",
     "Methods",
@@ -111,7 +119,13 @@ def reference_start(raw):
     headings = list(
         re.finditer(r"\b(?:references|bibliography|literature cited)\b", raw, re.I)
     )
-    if headings and len(raw) - headings[-1].end() > 500:
+    if headings and (
+        len(raw) - headings[-1].end() > 500
+        or re.match(
+            r"[ .:]*(?:\[\s*\d{1,4}\s*\]|\(\d{1,4}\)|\d{1,4}\.\s|[A-Z][\w-]+,\s.{0,80}?\b(?:19|20)\d\d\b)",
+            raw[headings[-1].end() :],
+        )
+    ):
         return headings[-1].end(), False
     return len(raw) // 2, True
 
@@ -126,11 +140,44 @@ def references(p, body, library):
     for q in library:
         if q["id"] == p["id"]:
             continue
-        title = norm(q["title"])
-        if len(title) > 34 and title in flat:
-            links[q["id"]] = "Title match"
-        if q["doi"] and re.search(re.escape(q["doi"].lower()) + r"(?![\w/])", compact):
-            links[q["id"]] = "DOI match"
-        if q.get("arxiv") and "arxiv:" + q["arxiv"] in compact:
-            links[q["id"]] = "arXiv match"
+        if method := match_reference(q, flat, compact):
+            links[q["id"]] = method
     return links
+
+
+def match_reference(q, flat, compact):
+    if q.get("arxiv") and "arxiv:" + q["arxiv"] in compact:
+        return "arXiv match"
+    if q["doi"] and re.search(re.escape(q["doi"].lower()) + r"(?![\w/])", compact):
+        return "DOI match"
+    title = norm(q["title"])
+    if len(title) > 34 and title in flat:
+        return "Title match"
+    return ""
+
+
+def review_signal(p, body=()):
+    """Describe article type independently of the user's slide review status."""
+    title = norm(p["title"])
+    if re.search(r"\b(?:protocol|peer review|code review|book review)\b", title):
+        return ""
+    if body and re.match(
+        r"^(?:open access )?(?:review article|article type review|systematic review)\b",
+        norm(body[0][:160]),
+    ):
+        return "First-page review label"
+    if re.search(
+        r"\b(?:systematic|scoping|literature|narrative|comprehensive|critical|mini|umbrella|integrative) review\b"
+        r"|\bmeta analysis\b|\ba (?:comprehensive |systematic )?(?:review|survey)\b"
+        r"|^(?:review|survey) (?:of|on)\b|\breview$",
+        title,
+    ):
+        return "Review or survey title"
+    if re.search(
+        r"\bthis (?:systematic |scoping |literature )?(?:review|survey paper)\b"
+        r"|\bwe (?:systematically )?(?:review|survey) (?:the |recent |existing |current |prior )"
+        r"|\bwe (?:present|provide|conducted|performed) a (?:systematic |comprehensive |scoping )?(?:review|survey|meta analysis)\b",
+        norm(p.get("abstract", "")),
+    ):
+        return "Review or survey abstract"
+    return ""

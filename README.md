@@ -52,7 +52,7 @@ Select a paper to highlight its references in orange and papers that cite it in 
 <details>
 <summary><strong>Automatic slides</strong> · Generate and preview an editable PowerPoint deck</summary>
 
-Choose **Review paper** to generate a Markdown review and up to three slides. Use **Preview slides** to check figures and page references before combining selected reviews into one deck.
+Choose **Review paper** to generate a detailed Markdown review and a keyword-guided slide deck. Use **Read review** and **View slides** to check figures and page references before combining selected reviews into one deck.
 
 ![Running a paper review and paging through three generated slides with figures from the sample PDF](docs/assets/slide-review.gif)
 
@@ -69,7 +69,7 @@ Set keywords for **Core**, **Adjacent** and **Explore**. PaperAtlas ranks arXiv 
 
 ## Optional AI reviews
 
-Browsing and citation mapping work locally without an API key. For reviews, open **Preferences**, install **MinerU** and choose a local model server or an API provider. Select **More → Review prompt** to inspect the text before sending it.
+Browsing and citation mapping work locally without an API key. For reviews, open **Preferences** and enter an OpenAI-compatible base URL and chat model ID or set up SSH / Tailscale. MinerU is prepared automatically on first use. Select **More → Review prompt** to inspect the text before sending it.
 
 Reviews send extracted text to the model you choose. Check quotations, figures and citation matches against the original paper before presenting. [Review setup and privacy](docs/guide.md#review-a-paper)
 

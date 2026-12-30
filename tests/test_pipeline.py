@@ -130,12 +130,45 @@ def test_model():
     with pytest.raises(ValueError):
         generate({}, [], dict(endpoint="http://example.com/v1"), "")
 
+    calls = []
+
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
             assert self.path == "/v1/chat/completions"
             assert self.headers["Authorization"] == "Bearer test"
-            assert (
-                quote in self.rfile.read(int(self.headers["Content-Length"])).decode()
+            message = json.loads(self.rfile.read(int(self.headers["Content-Length"])))[
+                "messages"
+            ][0]["content"]
+            calls.append(message)
+            reply = (
+                json.dumps(
+                    dict(
+                        sections=[
+                            dict(
+                                heading=h,
+                                text="Supported paragraph",
+                                page=1,
+                                quote=quote,
+                            )
+                            for h in ("Design", "Results")
+                        ]
+                    )
+                )
+                if len(calls) == 1
+                else json.dumps(
+                    dict(
+                        slides=[
+                            dict(
+                                headline="Result",
+                                points=[
+                                    dict(
+                                        section=2, label="Mechanism", text="Observation"
+                                    )
+                                ],
+                            )
+                        ]
+                    )
+                )
             )
             self.send_response(200)
             self.end_headers()
@@ -144,15 +177,23 @@ def test_model():
             )
 
     with HTTPServer(("127.0.0.1", 0), Handler) as server:
-        thread = threading.Thread(target=server.handle_request, daemon=True)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         data = generate(
             dict(title="Test"),
-            [quote],
+            [quote + " SOURCE_ONLY"],
             dict(endpoint=f"http://127.0.0.1:{server.server_port}/v1", model="demo"),
             "test",
         )
-        assert data["fields"]["Methods"][1] == "PDF p. 1"
+        server.shutdown()
+        assert (
+            len(calls) == 2
+            and "SOURCE_ONLY" in calls[0]
+            and "SOURCE_ONLY" not in calls[1]
+        )
+        assert "Supported paragraph" in calls[1]
+        assert data["fields"]["0.0"][1] == "PDF p. 1"
+        assert data["labels"]["0.0"] == "Mechanism"
 
 
 def test_persistence(tmp_path):

@@ -71,17 +71,16 @@ def test_missing_mineru(tmp_path):
 
 def test_review_focus():
     text = prompt({"title": "Sample"}, ["Body"])
-    for key in [
-        "Contribution",
-        "Comparisons",
-        "Methods",
-        "Data or systems",
-        "Findings",
-        "Limitations",
-    ]:
-        assert key + " (" in text
-    assert "164 characters" not in text
-    assert "Never substitute computer hardware" in text
+    assert (
+        "sections" in text
+        and "exact contiguous" in text
+        and "character budget" not in text
+    )
+    custom = prompt(
+        {"title": "Sample"}, ["Body"], {"review_prompt": "Focus on cell pathways."}
+    )
+    assert "Focus on cell pathways." in custom and "journal-club" not in custom
+    assert "sections" in custom and "Body" in custom
 
 
 def test_comparisons_and_bullets(tmp_path):
@@ -137,3 +136,88 @@ def test_table_spacing_only():
     assert validate(reply, [table])["quotes"]["Findings"] == table
     with pytest.raises(ValueError, match="verbatim"):
         validate(reply, [table.replace("0.50", "0.51")])
+
+
+def test_dynamic_slides_reuse_and_references(tmp_path, monkeypatch):
+    import json
+
+    import pytest
+    from pptx import Presentation
+
+    from atlas import review
+    from atlas.decks import write_deck
+
+    quote = "The treated cells were compared with controls."
+    sections = [
+        dict(heading=h, text="Full paragraph.", page=1, quote=quote)
+        for h in ["Intervention", "Outcome"]
+    ]
+    points = [dict(section=1, label="Controls", text="Matched controls")]
+    slides = dict(slides=[dict(headline="Study design", points=points)])
+    messages = []
+
+    def complete(cfg, key, message):
+        messages.append(message)
+        return json.dumps(slides)
+
+    monkeypatch.setattr(review, "complete", complete)
+    p = dict(
+        id="p",
+        title="Study",
+        doi="",
+        first="2022",
+        author="Author",
+        sections=sections,
+        model="original",
+        extraction="MinerU",
+    )
+    p.update(
+        review.generate(
+            p,
+            [],
+            dict(
+                reuse_review=True,
+                endpoint="https://example.org/v1",
+                model="new",
+                slide_keywords="controls",
+            ),
+            "",
+        )
+    )
+    assert len(messages) == 1 and "Interests: controls" in messages[0]
+    assert p["review_model"] == "original"
+    path = tmp_path / "new.pptx"
+    write_deck([p], path)
+    deck = Presentation(path)
+    assert (
+        len(deck.slides) == 1
+        and quote in deck.slides[0].notes_slide.notes_text_frame.text
+    )
+    assert any(
+        shape.has_text_frame and "Controls" in shape.text
+        for shape in deck.slides[0].shapes
+    )
+    points[0]["section"] = 3
+    with pytest.raises(ValueError, match="missing review section"):
+        review.make_slides(json.dumps(slides), sections)
+    unmatched = review.review_sections(
+        json.dumps(dict(sections=sections)), ["Different source."]
+    )
+    assert all(s["verification"] == "unverified" for s in unmatched)
+    assert not review.slide_sections(unmatched)
+
+
+def test_review_does_not_render_full_pages(tmp_path, monkeypatch):
+    from atlas import engines
+    from atlas.source import evidence, source_file
+
+    original = tmp_path / "input.md"
+    body = ["## PDF page 1\n\nText", "## PDF page 2\n\nMore text"]
+    monkeypatch.setattr(engines, "external", lambda *args: (original, body))
+    editable = source_file({"page_count": 2}, tmp_path, {})
+    assert "Original page image" not in editable.read_text()
+    assert not list(tmp_path.rglob("*.png"))
+    editable.write_text(
+        editable.read_text().replace("More text", "Personal correction")
+    )
+    assert evidence({"page_count": 2}, tmp_path, {})[1].endswith("Personal correction")

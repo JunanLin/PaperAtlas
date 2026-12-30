@@ -8,7 +8,16 @@ from PySide6.QtWidgets import QWidget
 
 from .citations import BOTH, IN, MODES, OUT, evidence, pdf_info, position, reason
 from .decks import short
+from .discovery import count_key
 from .library import read
+
+
+def dot_radius(count, zoom, selected=False):
+    # Scale with the map at overview zoom. Keep tiny dots visible and prevent
+    # highly cited papers from covering nearby labels at high magnification.
+    radius = 3 + 1.7 * log1p(count)
+    scale = zoom if zoom <= 1 else 1 + 0.22 * log1p(zoom - 1)
+    return max(0.9, radius * scale) + (max(1.5, 4 * min(1, zoom)) if selected else 0)
 
 
 def day(value):
@@ -242,13 +251,15 @@ class Timeline(QWidget):
             k = self.hit(e.position())
             if k:
                 v = self.db[k]
-                doi = v["doi"].lower()
+                doi = count_key(v)
                 count = (
                     f"{self.external[doi]} OpenAlex citations"
                     if doi in self.external
                     else f"{self.nodes[k][1]} incoming matches in view"
                 )
                 lines = [v["title"], count]
+                if v.get("review_signal"):
+                    lines.append("Likely review · " + v["review_signal"])
                 for i, mode in enumerate(MODES):
                     value, src = position(v, i, self.info[k][0])
                     lines.append(f"{mode} · {value or 'Unknown'} ({src})")
@@ -283,10 +294,14 @@ class Timeline(QWidget):
                 self.details[i, j] = (
                     evidence(read(path, []), target, method) if path else ""
                 )
+            mentions = source.get("mentions", {}).get(j)
+            confidence = source.get("mention_method") if mentions else ""
             stamp, label = self.info[i][0]
             lines = [
                 short(source["title"], 75) + " → " + short(target["title"], 75),
                 " · ".join(filter(None, [method, self.details[i, j]])),
+                f"In-text mentions · {mentions or 'unavailable'}",
+                confidence,
                 MODES[self.mode]
                 + " · "
                 + (self.dates[i][0] or "Unknown")
@@ -372,9 +387,9 @@ class Timeline(QWidget):
             g.setPen(QColor("#99400a"))
             g.drawText(9, h + 13, topic)
         radii = {
-            k: (3 + log1p(self.external.get(v["doi"].lower(), self.nodes[k][1])) * 1.7)
-            * min(1, max(0.47, z))
-            + (4 if k == self.active else 0)
+            k: dot_radius(
+                self.external.get(count_key(v), self.nodes[k][1]), z, k == self.active
+            )
             for k, v in self.db.items()
         }
         self.segments = []
@@ -391,7 +406,13 @@ class Timeline(QWidget):
             )
             if focus:
                 neighbors[b if a == self.active else a] = color
-            pen = QPen(color, 1.8 if focus else 0.85)
+            mentions = self.db[a].get("mentions", {}).get(b, 1)
+            if mutual:
+                mentions = max(mentions, self.db[b].get("mentions", {}).get(a, 1))
+            weight = min(3.5, log1p(mentions - 1))
+            pen = QPen(
+                color, ((1.8 if focus else 0.85) + weight) * min(1, max(0.35, z**0.5))
+            )
             if self.warnings[a, b] or (mutual and self.warnings[b, a]):
                 pen.setStyle(Qt.DashLine)
             g.setPen(pen)
@@ -408,13 +429,10 @@ class Timeline(QWidget):
             for i, j in [(a, b), (b, a)] if mutual else [(a, b)]:
                 u = (points[j] - points[i]) / length
                 side = QPointF(-u.y(), u.x())
-                margin = (
-                    max(radii[j] + 1, min(46, length * 0.23))
-                    if focus and length > 80
-                    else radii[j] + 1
-                )
-                tip = points[j] - u * margin
                 size = min(11, max(6, length * 0.09)) if focus else 6
+                size = max(size, pen.widthF() * 2.3)
+                midpoint = (x + y) / 2
+                tip = midpoint + u * (size + 1 if mutual else size / 2)
                 base = tip - u * size
                 g.drawPolygon(
                     QPolygonF(

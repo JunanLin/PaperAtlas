@@ -4,6 +4,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 from pathlib import Path
 
@@ -14,6 +15,14 @@ from mineru.types import MiddleJson
 from mineru.render.content_list import render_content_list
 print(version('mineru'))
 """
+
+
+def bundled_name():
+    return f"mineru-{VERSION}.tar.gz"
+
+
+def bundle():
+    return Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent)) / bundled_name()
 
 
 def managed(root=ROOT):
@@ -66,28 +75,43 @@ def install(progress, root=ROOT):
             f"Existing installation failed verification. Choose another executable or move {target} aside."
         )
     uv = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent)) / "uv"
-    if not uv.is_file():
+    if not uv.is_file() and not bundle().is_file():
         raise RuntimeError("Run uv sync --locked or use the packaged app.")
     root.mkdir(parents=True, exist_ok=True)
     folder = Path(tempfile.mkdtemp(prefix="environment-", dir=root))
     try:
-        progress("Setting up isolated Python 3.12…")
-        run([uv, "--no-config", "venv", "--python", "3.12", "--managed-python", folder])
         python = folder / "bin/python"
-        progress(
-            f"Downloading MinerU {VERSION} and dependencies. This can take several minutes…"
-        )
-        run(
-            [
-                uv,
-                "--no-config",
-                "pip",
-                "install",
-                "--python",
-                python,
-                f"mineru=={VERSION}",
-            ]
-        )
+        if bundle().is_file():
+            progress(f"Preparing bundled MinerU {VERSION}…")
+            with tarfile.open(bundle(), "r:gz") as archive:
+                archive.extractall(folder, filter="data")
+        else:
+            progress("Setting up isolated Python 3.12…")
+            run(
+                [
+                    uv,
+                    "--no-config",
+                    "venv",
+                    "--python",
+                    "3.12",
+                    "--managed-python",
+                    folder,
+                ]
+            )
+            progress(
+                f"Downloading MinerU {VERSION} and dependencies. This can take several minutes…"
+            )
+            run(
+                [
+                    uv,
+                    "--no-config",
+                    "pip",
+                    "install",
+                    "--python",
+                    python,
+                    f"mineru=={VERSION}",
+                ]
+            )
         progress("Checking MinerU…")
         if not run([python, "-I", "-c", CHECK]).endswith(VERSION):
             raise RuntimeError("Unexpected MinerU version")

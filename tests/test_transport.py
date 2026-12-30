@@ -9,13 +9,33 @@ def test_tailscale(monkeypatch):
     cfg["endpoint"] = address(cfg)
     quote = "A passage that appears on page one."
 
+    calls = []
+
     class Response:
         status_code = 200
 
         def json(self):
             import json
 
-            fields = dict(Approach=["First", 1, quote], Findings=["Second", 1, quote])
+            fields = (
+                dict(
+                    sections=[
+                        dict(heading=h, text="Summary", page=1, quote=quote)
+                        for h in ["First", "Second"]
+                    ]
+                )
+                if len(calls) == 1
+                else dict(
+                    slides=[
+                        dict(
+                            headline="Title",
+                            points=[
+                                dict(label="Observation", text="Example", section=1)
+                            ],
+                        )
+                    ]
+                )
+            )
             return {"choices": [{"message": {"content": json.dumps(fields)}}]}
 
     def fake(session, method, url, **kw):
@@ -23,6 +43,8 @@ def test_tailscale(monkeypatch):
         assert method == "POST" and url == "http://100.80.10.1:8080/v1/chat/completions"
         assert kw["headers"]["Authorization"] == "Bearer example"
         assert kw["json"]["stream"] is False
+        assert kw["timeout"] == (6, 900)
+        calls.append(kw["json"])
         return Response()
 
     monkeypatch.setattr("requests.Session.request", fake)
