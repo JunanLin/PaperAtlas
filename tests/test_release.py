@@ -15,7 +15,7 @@ def test_version_and_brand():
     assert f"## {__version__} " in (ROOT / "CHANGELOG.md").read_text()
     for name in ["cover.svg", "logo.svg"]:
         svg = ET.parse(ROOT / "docs/assets" / name)
-        assert svg.findtext("{http://www.w3.org/2000/svg}title") == "PaperAtlas"
+        assert svg.findtext("{http://www.w3.org/2000/svg}title") == "Noetic"
 
 
 def test_document_links():

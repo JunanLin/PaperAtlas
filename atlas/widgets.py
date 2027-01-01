@@ -144,7 +144,7 @@ def open_file(path):
 def settings(parent):
     cfg = parent.cfg.copy()
     d = QDialog(parent)
-    d.setWindowTitle("PaperAtlas preferences")
+    d.setWindowTitle("Noetic preferences")
     d.setMinimumWidth(690)
     d.resize(756, min(810, d.screen().availableGeometry().height() - 70))
     outer = QVBoxLayout(d)
@@ -287,7 +287,7 @@ def settings(parent):
     f.addRow(label("Daily discovery", "title"))
     for k in ("Core", "Adjacent", "Explore"):
         line(k, k)
-    daily = QCheckBox("Fetch public feeds daily while PaperAtlas is open")
+    daily = QCheckBox("Fetch public feeds daily while Noetic is open")
     daily.setChecked(cfg["daily"])
     f.addRow(daily)
     check = QCheckBox(

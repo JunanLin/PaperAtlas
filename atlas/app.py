@@ -35,12 +35,14 @@ from .citations import BOTH, IN, MODES, OUT
 from .connect import configure as setup_strata
 from .credentials import load_key
 from .decks import short, write_deck
+from .defaults import DEFAULTS
 from .discovery import (
     DigestSchedule,
     FeedUnavailable,
     bio_url,
     date_summary,
     digest,
+    digest_history,
     doi_id,
     journal_lookup,
     paper_url,
@@ -63,20 +65,6 @@ from .review import draft_path, markdown, slide_sections
 from .source import source_file
 from .transport import tunnel
 from .widgets import CSS, Stepper, button, label, open_file, panel, row, settings
-
-DEFAULTS = dict(
-    root=str(Path.home() / "Zotero"),
-    style="Atlantic",
-    master="",
-    endpoint="http://127.0.0.1:11434/v1",
-    model="",
-    auto=False,
-    daily=False,
-    lookup=False,
-    Core="quantum chemistry, electronic structure, protein model, protein language, protein structure, quantum simulation, variational quantum",
-    Adjacent="transformer, diffusion model, geometric learning, molecular dynamics, representation learning, quantum algorithm",
-    Explore="optimization, generalization, reasoning, sampling, attention, scientific computing",
-)
 
 
 class Task(QThread):
@@ -125,7 +113,7 @@ class Window(QMainWindow):
         rail.setFixedWidth(180)
         rail.setObjectName("rail")
         left.addSpacing(10)
-        left.addWidget(label("PaperAtlas", "brand"))
+        left.addWidget(label("Noetic", "brand"))
         left.addSpacing(18)
         left.addWidget(label("WORKSPACE", "muted"))
         self.nav = []
@@ -437,7 +425,7 @@ class Window(QMainWindow):
         ask.setInformativeText(
             "Check journal DOIs with Crossref. This preserves first appearance dates."
             if journal
-            else "PaperAtlas checks public IDs with Crossref, OpenAlex, PubMed, arXiv and bioRxiv. Dates may come from preprints. Zotero stays unchanged."
+            else "Noetic checks public IDs with Crossref, OpenAlex, PubMed, arXiv and bioRxiv. Dates may come from preprints. Zotero stays unchanged."
         )
         ask.setStandardButtons(QMessageBox.Cancel)
         run = ask.addButton("Find dates", QMessageBox.AcceptRole)
@@ -1333,7 +1321,7 @@ class Window(QMainWindow):
 
         def extract(progress):
             result.append(source_file(p, self.home, self.cfg, progress))
-            return "Save edits in this file. PaperAtlas reads them on the next prompt or review."
+            return "Save edits in this file. Noetic reads them on the next prompt or review."
 
         self.run(extract, lambda: open_file(result[0]))
 
@@ -1446,20 +1434,10 @@ class Window(QMainWindow):
         if latest:
             self.expanded.clear()
         previous = self.history.currentData()
-        paths = sorted((self.home / "digests").glob("????-??-??*.json"), reverse=True)
-        current = read(self.home / "digest.json", {}).get("date")
         self.history.blockSignals(True)
         self.history.clear()
-        if current:
-            self.history.addItem("Latest · " + current, "digest.json")
-        for path in paths:
-            if path.stem == current:
-                continue
-            day, _, suffix = path.stem.partition("_earlier ")
-            label_text = day + (
-                f" · Earlier list {int(suffix)}" if suffix.isdigit() else ""
-            )
-            self.history.addItem(label_text, str(path.relative_to(self.home)))
+        for path, title in digest_history(self.home).items():
+            self.history.addItem(title, path)
         if previous and not latest:
             self.history.setCurrentIndex(max(0, self.history.findData(previous)))
         self.history.setEnabled(self.history.count() > 1)
@@ -1560,13 +1538,13 @@ def main():
     home.mkdir(parents=True, exist_ok=True)
     lock = QLockFile(str(home / "session.lock"))
     if not lock.tryLock(100):
-        QMessageBox.information(None, "PaperAtlas", "PaperAtlas is already running.")
+        QMessageBox.information(None, "Noetic", "Noetic is already running.")
         return
     if not (home / "settings.json").exists() and not (home / "active.json").exists():
         QMessageBox.information(
             None,
-            "Welcome to PaperAtlas",
-            "Choose a folder of test PDFs or a Zotero data folder. PaperAtlas will index all PDFs inside it and save a local index. Model requests are off by default. Cancel to quit.",
+            "Welcome to Noetic",
+            "Choose a folder of test PDFs or a Zotero data folder. Noetic will index all PDFs inside it and save a local index. Model requests are off by default. Cancel to quit.",
         )
         root = QFileDialog.getExistingDirectory(
             None, "Choose test PDFs or Zotero data folder", str(Path.home())

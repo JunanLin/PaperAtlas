@@ -33,7 +33,7 @@ def load(home):
     ]
 
 
-def scan(home, cfg, progress=print, key=""):
+def scan(home, cfg, progress=print, key="", *, preserve_exports=False):
     incoming = list(inventory(Path(cfg["root"])))
     catalog = {}
     changed = set()
@@ -136,6 +136,9 @@ def scan(home, cfg, progress=print, key=""):
             )
             export = p["id"] in changed or (relink and links != p.get("links"))
             p["links"] = links
+            # A database-only sync can relink existing papers without replacing edited files.
+            if preserve_exports and reviewed(p) and p["id"] not in generated:
+                export = False
             if export:
                 save(home, p, catalog, cfg)
                 if p["id"] in generated:

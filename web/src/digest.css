@@ -1,0 +1,216 @@
+.digest {
+  overflow: auto;
+  display: block;
+}
+.digestWrap {
+  max-width: 1190px;
+  margin: auto;
+  padding: 36px clamp(20px, 4vw, 64px) 80px;
+}
+.digestHead,
+.digestDate,
+.match,
+.digestControls fieldset label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.digestHead,
+.digestDate,
+.digestControls fieldset label {
+  justify-content: space-between;
+}
+.digestHead {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 26px;
+  margin-bottom: 28px;
+}
+.digest h1 {
+  font: 650 38px/1.2 var(--serif);
+  letter-spacing: -1px;
+}
+.digestHead p,
+.digestDate span,
+.digestEmpty p,
+.match {
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.55;
+}
+.digestHead p,
+.digestEmpty p {
+  margin-top: 6px;
+}
+.digestHead button {
+  padding: 12px 17px;
+  background: var(--accent);
+  color: white;
+  border-radius: 8px;
+}
+.digestHead button:hover {
+  background: #893305;
+}
+.digestLayout {
+  display: grid;
+  grid-template-columns: 245px minmax(0, 1fr);
+  gap: clamp(28px, 5vw, 74px);
+}
+.digestControls {
+  background: #f8fafb;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  align-self: start;
+  position: sticky;
+  top: 20px;
+  font-size: 14px;
+}
+.digestControls > label,
+.digestControls legend {
+  font-weight: 650;
+  padding: 0;
+}
+.digestControls input,
+.digestControls select {
+  border: 1px solid #cedbdd;
+  background: white;
+  border-radius: 6px;
+  padding: 7px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.digestControls select {
+  width: 100%;
+  margin-top: 10px;
+}
+.digestControls input {
+  width: 65px;
+}
+.digestControls fieldset {
+  border: none;
+  margin: 22px 0;
+  padding: 0;
+}
+.digestControls fieldset label {
+  margin-top: 10px;
+}
+.digestControls button,
+.digest article button {
+  color: var(--accent);
+}
+.digestDate {
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 4px;
+}
+.digestDate h2,
+.digestEmpty h2 {
+  font: 640 25px var(--serif);
+}
+.digest article {
+  padding: 24px 0;
+  border-bottom: 1px solid var(--line);
+  margin: 0;
+  max-width: none;
+}
+.match {
+  font-size: 13px;
+  gap: 6px 12px;
+}
+.match strong {
+  background: #fff0e4;
+  color: var(--accent);
+  border-radius: 5px;
+  padding: 2px 8px;
+}
+.match span + span {
+  border-left: 1px solid var(--line);
+  padding-left: 12px;
+}
+.digest article h2 {
+  margin: 10px 0;
+  font-size: clamp(21px, 2vw, 26px);
+}
+.digest article a,
+.digest article button {
+  display: inline;
+}
+.digest article a {
+  font: inherit;
+  color: inherit;
+}
+.digest article a:hover,
+.digest article svg {
+  color: var(--accent);
+}
+.digest article p,
+.recommendations > p {
+  font-size: 16px;
+  line-height: 1.7;
+  color: #30444d;
+  white-space: pre-line;
+}
+.digest article button:hover {
+  text-decoration: underline;
+}
+.digestEmpty {
+  text-align: center;
+  max-width: 420px;
+  margin: 65px auto;
+}
+.digestEmpty svg {
+  height: 34px;
+  width: 34px;
+  color: var(--accent);
+  margin-bottom: 12px;
+}
+.digest [role="status"] {
+  padding: 12px;
+  background: #fff3df;
+  color: #803a00;
+  margin: 12px 0;
+  font-size: 14px;
+}
+@media (max-width: 760px) {
+  .digestWrap {
+    padding: 20px 16px;
+  }
+  .digestLayout {
+    display: block;
+  }
+  .digestHead {
+    margin-bottom: 16px;
+    padding-bottom: 16px;
+  }
+  .digestControls {
+    position: static;
+    padding: 14px;
+    margin-bottom: 20px;
+  }
+  .digestControls fieldset {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin: 14px 0;
+  }
+  .digestControls fieldset label {
+    display: grid;
+    gap: 4px;
+    font-size: 12px;
+    flex: 1;
+  }
+  .digestControls input {
+    width: 100%;
+    min-width: 48px;
+  }
+  .digestDate {
+    gap: 4px;
+  }
+}
+.digestAuthors {
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.6;
+  margin: 0 0 13px;
+}

@@ -9,6 +9,12 @@ Keep one Git checkout per developer, such as `~/Repositories/PaperAtlas`. Use Py
 3. For prompt changes, use an authorized paper outside Git. Compare the untouched output to a previously checked reference. Verify task coverage, scope, baselines, units, uncertainty, page quotations, cropped images and rendered text. Never use a personal API key in CI.
 4. Build only for testing or distribution. Run `uv run --locked sh packaging/dev.sh`. It replaces the local development app and archive in dist. Do not copy builds into dated conversation directories.
 
+## Browser development
+
+Follow the [browser setup](README.md#local-browser-preview) on this branch. FastAPI serves the built frontend and local API on port 5173. Leave it running and use `npm --prefix web run dev` in a second terminal for React hot reload at [127.0.0.1:5174](http://127.0.0.1:5174/). Vite proxies API requests to the first server. The native app remains a separate entry point. Browser generation uses the desktop profile lock and runs the shared batch pipeline. Keep model calls and extraction mocked in browser tests.
+
+Run `npm --prefix web run build` after frontend changes. Then run `PLAYWRIGHT_CHANNEL=chrome npm --prefix web test` with Google Chrome installed, or install Chromium with `cd web && npx playwright install chromium` and run `npm test` there. Playwright starts a temporary server on port 5317 with synthetic papers. The Python suite covers API behavior and file access.
+
 ## Architecture
 
 - atlas/library.py copies a stable database and WAL snapshot into a temporary directory, runs SQLite checks there, ignores trashed attachments and groups by DOI or title. Only PDF files under storage are indexed. Supplement detection and primary-file selection are heuristic. Large libraries may need a change feed. The app never writes to Zotero.

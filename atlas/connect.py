@@ -107,7 +107,7 @@ def configure(parent, worker):
         note.setText(
             [
                 "SSH requires a remote account and a working key or agent.",
-                "Use only a trusted Tailscale peer. HTTP relies on Tailscale encryption. PaperAtlas cannot verify tailnet membership.",
+                "Use only a trusted Tailscale peer. HTTP relies on Tailscale encryption. Noetic cannot verify tailnet membership.",
                 "Stops the tunnel and clears the session key. Set your standard API in Preferences.",
             ][i]
         )

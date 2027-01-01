@@ -7,4 +7,6 @@ The MIT license covers PaperAtlas source. Dependencies and downloaded models ret
 - [uv](https://github.com/astral-sh/uv) is distributed under MIT or Apache 2.0. The macOS build includes its MIT notice. PyInstaller supplies a bootloader under its GPL exception.
 - The macOS build includes a compressed, separate Python runtime, [MinerU](https://github.com/opendatalab/MinerU/blob/master/LICENSE.md) and dependencies. Source installs download these on demand. Model weights are fetched separately. MinerU 4.4.6 has additional commercial terms. Check its installed license and the licenses of downloaded model weights before deployment.
 
+The local browser preview uses React, react-markdown, Lucide icons, FastAPI and Uvicorn. Its locally served Inter and Source Serif 4 fonts use the SIL Open Font License 1.1. The font packages under `web/node_modules/@fontsource-variable/` include their license files.
+
 Before distributing binaries, collect version-specific notices for all bundled dependencies and satisfy applicable source and relinking requirements.

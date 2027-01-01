@@ -1,0 +1,147 @@
+.preferences {
+  width: min(630px, 96vw);
+  height: fit-content;
+  max-height: 92dvh;
+  font-size: 14px;
+}
+.prefHead,
+.prefFoot,
+.prefResult,
+.prefPair,
+.modelRow {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.prefHead {
+  justify-content: space-between;
+  padding: 16px 24px 6px;
+}
+.prefHead h2 {
+  font-size: 21px;
+}
+.preferences nav {
+  padding: 0 24px;
+  border-bottom: 1px solid var(--line);
+  height: 50px;
+  flex: none;
+}
+.preferences fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+  border: none;
+  overflow: auto;
+  padding: 22px 24px;
+  margin: 0;
+}
+.preferences label {
+  display: flex;
+  flex-direction: column;
+  font-weight: 580;
+  gap: 6px;
+  line-height: 1.45;
+}
+.preferences label:has(input[type="checkbox"]) {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 9px;
+  font-weight: 450;
+}
+.preferences input[type="checkbox"] {
+  margin: 3px 0 0;
+  accent-color: var(--primary);
+  flex: none;
+}
+.preferences input:not([type="checkbox"]),
+.preferences select,
+.preferences textarea {
+  display: block;
+  font: inherit;
+  font-weight: 400;
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid #cbd7db;
+  background: white;
+  border-radius: 6px;
+  padding: 8px 10px;
+  color: inherit;
+  resize: vertical;
+}
+.preferences small,
+.preferences p {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--muted);
+  line-height: 1.45;
+}
+.prefPair label:first-child,
+.modelRow label {
+  flex: 1;
+  min-width: 0;
+}
+.prefPair label:last-child {
+  width: 105px;
+}
+.modelRow {
+  align-items: flex-end;
+}
+.modelRow button,
+.prefFoot button:not(.pdf) {
+  padding: 10px 12px;
+  border-radius: 7px;
+  background: #fff1e5;
+  color: var(--accent);
+  font-size: 13px;
+}
+.prefFoot {
+  padding: 15px 24px;
+  border-top: 1px solid var(--line);
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.prefFoot button:first-child {
+  margin-right: auto;
+  background: white !important;
+  color: inherit !important;
+}
+.preferences button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.prefResult {
+  padding: 12px 24px;
+  color: #155c45;
+  background: #eff8f4;
+}
+.preferences [role="alert"] {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 660px) {
+  .preferences nav {
+    gap: 14px;
+    padding: 0 14px;
+  }
+  .preferences nav button {
+    font-size: 13px;
+  }
+  .preferences nav svg {
+    display: none;
+  }
+  .prefHead,
+  .preferences fieldset,
+  .prefFoot {
+    padding: 13px;
+  }
+  .prefFoot {
+    gap: 4px;
+  }
+  .prefFoot button,
+  .modelRow button {
+    padding: 9px 6px !important;
+    font-size: 12px !important;
+  }
+  .modelRow {
+    gap: 6px;
+  }
+}

@@ -4,7 +4,7 @@ from atlas import __version__
 
 if __name__ == "__main__":
     if "--version" in sys.argv:
-        print(f"PaperAtlas {__version__}")
+        print(f"Noetic {__version__}")
     elif "--network-test" in sys.argv:
         import traceback
 

@@ -127,3 +127,13 @@ def test_model_discovery(monkeypatch):
     ]
     with pytest.raises(ValueError):
         model_ids(dict(endpoint="http://example.org/v1"), "")
+
+
+def test_author_lists():
+    assert discovery.feed_authors(
+        {"authors": [{"name": "A. Lin, B. Wu, Jr., C. Kim"}]}
+    ) == ["A. Lin", "B. Wu, Jr.", "C. Kim"]
+    assert discovery.feed_authors({"authors": "Lin, A.; Wu, B."}, bio=True) == [
+        "Lin, A.",
+        "Wu, B.",
+    ]

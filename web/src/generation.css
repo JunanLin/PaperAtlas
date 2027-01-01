@@ -1,0 +1,233 @@
+.generate {
+  font-size: 13px;
+  color: white;
+  font-weight: 650;
+  box-shadow: 0 2px 4px #7f370626;
+  background: #a94108;
+  padding: 10px 12px;
+  border-radius: 7px;
+  gap: 6px;
+}
+.generate svg {
+  width: 16px;
+  height: 16px;
+}
+.generate:hover {
+  background: #873304;
+}
+.planner {
+  width: min(640px, 96vw);
+  height: fit-content;
+  max-height: 92dvh;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.planHead,
+.planFoot,
+.generationStatus,
+.chooseActions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.planHead,
+.planFoot {
+  padding: 14px 23px;
+  border-bottom: 1px solid var(--line);
+}
+.planHead h2 {
+  font-size: 20px;
+  margin-right: auto;
+}
+.planFoot {
+  border-top: 1px solid var(--line);
+  border-bottom: 0;
+  flex-wrap: wrap;
+}
+.planFoot span,
+.planner p,
+.planner small {
+  color: var(--muted);
+  font-size: 13px;
+}
+.planFoot span {
+  margin-right: auto;
+}
+.planner .pdf {
+  white-space: normal;
+}
+.planner button:disabled,
+.generate:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.planBody {
+  overflow: auto;
+  padding: 18px 24px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.planBody details {
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+.choose summary {
+  font-size: 16px;
+  line-height: 1.4;
+}
+.choose summary span,
+.chooseActions button {
+  font-size: 13px;
+  color: var(--accent);
+}
+.choose summary span {
+  display: block;
+  margin-top: 5px;
+}
+.provider {
+  border-left: 3px solid var(--primary);
+  padding: 6px 12px;
+  background: #fff7ef;
+  overflow-wrap: anywhere;
+}
+.modelActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 600;
+  gap: 6px;
+}
+.modelActions button {
+  color: var(--accent);
+  font-size: 13px;
+}
+.modelActions svg {
+  width: 14px;
+  height: 14px;
+}
+.provider {
+  min-width: 0;
+}
+.provider select {
+  margin-bottom: 5px;
+  text-overflow: ellipsis;
+}
+.planBody small {
+  display: block;
+}
+.planBody label {
+  display: block;
+  font-size: 14px;
+}
+.planBody label:has(input[type="checkbox"]) {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+}
+.planBody input[type="checkbox"] {
+  margin: 4px 0 0;
+  accent-color: var(--primary);
+  flex: none;
+}
+.planBody input:not([type="checkbox"]),
+.planBody textarea,
+.provider select {
+  display: block;
+  width: 100%;
+  background: white;
+  padding: 9px 10px;
+  margin-top: 6px;
+  resize: vertical;
+  border: 1px solid #cad6d9;
+  border-radius: 6px;
+}
+.prompts p,
+.prompts label,
+.chooseActions {
+  margin: 10px 0;
+}
+.choices {
+  overflow: auto;
+  max-height: 170px;
+}
+.choices label {
+  border-top: 1px solid var(--line);
+  padding: 7px 0;
+  cursor: pointer;
+}
+.disclosure {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.generationStatus {
+  position: relative;
+  padding: 9px 22px;
+  background: #fff1e5;
+  color: #733108;
+  font-size: 13px;
+}
+.generationStatus span {
+  margin-right: auto;
+  overflow-wrap: anywhere;
+}
+.generationStatus button {
+  font-size: 13px;
+  flex: none;
+}
+.generationStatus details {
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.generationStatus details div {
+  position: absolute;
+  top: 100%;
+  right: 8px;
+  z-index: 5;
+  width: min(480px, 94vw);
+  background: white;
+  padding: 16px;
+  max-height: 50vh;
+  overflow: auto;
+  box-shadow: 0 4px 15px #0002;
+}
+.generationStatus p {
+  margin: 8px 0;
+}
+@media (max-width: 1240px) {
+  .generate span {
+    display: none;
+  }
+}
+@media (max-width: 940px) {
+  .generate {
+    margin-left: auto;
+  }
+  .toolbar .pdf {
+    margin-left: 0;
+  }
+}
+@media (max-width: 660px) {
+  .generate {
+    padding: 7px;
+  }
+  .planFoot span {
+    width: 100%;
+  }
+  .planFoot {
+    padding: 10px 14px;
+    gap: 8px;
+  }
+  .planHead {
+    padding: 10px 14px;
+  }
+  .planBody {
+    padding: 14px;
+  }
+  .toolbar nav {
+    gap: 8px;
+  }
+}

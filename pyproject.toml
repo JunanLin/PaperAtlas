@@ -19,9 +19,15 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    {include-group = "web"},
+    "httpx2>=2.18.4",
     "pyinstaller==6.22.3",
     "pytest==9.2.0",
     "ruff==0.17.8",
+]
+web = [
+    "fastapi>=0.115,<1",
+    "uvicorn>=0.34,<1",
 ]
 
 [tool.uv]

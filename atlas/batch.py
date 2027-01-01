@@ -55,7 +55,7 @@ def plan(parent, records):
     layout = QVBoxLayout(d)
     cfg = parent.cfg
     info = QLabel(
-        f"Send the selected papers to {cfg['model']} at {cfg['endpoint']}. A full review uses page-numbered MinerU text. Slides use matched sections and short PDF captions. Images stay local. PaperAtlas appends the required JSON format. Previous versions are archived. API charges and first-use model downloads may apply."
+        f"Send the selected papers to {cfg['model']} at {cfg['endpoint']}. A full review uses page-numbered MinerU text. Slides use matched sections and short PDF captions. Images stay local. Noetic appends the required JSON format. Previous versions are archived. API charges and first-use model downloads may apply."
     )
     info.setWordWrap(True)
     layout.addWidget(info)
@@ -257,7 +257,12 @@ def run_batch(records, db, home, cfg, token, progress, stopped):
             stage, started = next_stage, now
 
         try:
-            reuse = cfg.get("reuse_review") and slide_sections(p.get("sections") or [])
+            requested = (
+                p["id"] in cfg["reuse_ids"]
+                if "reuse_ids" in cfg
+                else cfg.get("reuse_review")
+            )
+            reuse = requested and slide_sections(p.get("sections") or [])
             if reuse:
                 body = []
                 stage = "Slide generation"

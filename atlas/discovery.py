@@ -382,6 +382,19 @@ class DigestSchedule:
             self.retry_at = now + dt.timedelta(minutes=minutes)
 
 
+def feed_authors(entry, bio=False):
+    if bio:
+        return [a.strip() for a in entry.get("authors", "").split(";") if a.strip()]
+    names = [a.get("name", "").strip() for a in entry.get("authors", [])]
+    if len(names) > 1:
+        return [n for n in names if n]
+    # arXiv RSS packs multiple names into a single dc:creator.
+    raw = html.unescape(next(iter(names), "") or entry.get("author", ""))
+    return [
+        n.strip() for n in re.split(r",\s+(?!Jr\.|Sr\.|II\b|III\b)", raw) if n.strip()
+    ]
+
+
 def digest(library, cfg, progress):
     today = dt.date.today()
     items = []
@@ -399,6 +412,7 @@ def digest(library, cfg, progress):
                 items.append(
                     dict(
                         title=x.title,
+                        authors=feed_authors(x),
                         summary=html.unescape(re.sub("<[^>]*>", "", x.summary)),
                         url=x.link,
                         source=cat,
@@ -425,6 +439,7 @@ def digest(library, cfg, progress):
                     items.append(
                         dict(
                             title=x["title"],
+                            authors=feed_authors(x, bio=True),
                             summary=x["abstract"],
                             url=bio_url(x["doi"]),
                             source="bioRxiv",
@@ -493,6 +508,24 @@ def citation_counts(records, progress):
         if work and type(work.get("cited_by_count")) is int:
             counts[key] = work["cited_by_count"]
     return counts
+
+
+def digest_history(home):
+    """Map profile-relative archive names to labels, newest first."""
+    from .library import read
+
+    current = read(home / "digest.json", {}).get("date")
+    history = {"digest.json": "Latest · " + current} if current else {}
+    for path in sorted((home / "digests").glob("*.json"), reverse=True):
+        if path.stem == current or not re.fullmatch(
+            r"\d{4}-\d{2}-\d{2}(_earlier \d+)?", path.stem
+        ):
+            continue
+        day, _, suffix = path.stem.partition("_earlier ")
+        history[str(path.relative_to(home))] = day + (
+            f" · Earlier list {int(suffix)}" if suffix else ""
+        )
+    return history
 
 
 def save_digest(home, data):
